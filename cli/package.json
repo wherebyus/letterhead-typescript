@@ -1,6 +1,6 @@
 {
   "name": "@tryletterhead/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The Letterhead API from your terminal: one command for every API operation.",
   "license": "MIT",
   "repository": {
