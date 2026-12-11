@@ -86,9 +86,34 @@ export interface paths {
          *
          *     Provide a `channel` (a channel slug) to subscribe the contact to that channel at creation time. If a company-level contact with the same email already exists, its existing profile is left untouched and the contact is simply subscribed to the channel. Omit `channel` to create the contact at the company level only.
          *
+         *     With a `channel`, you can also send `status` to choose the subscription's status: `1` (Subscribed), `2` (Unsubscribed) or `3` (Cleaned). Without it, the contact is subscribed. `status` is ignored when no `channel` is sent.
+         *
          *     ## Source
          *
          *     The optional `source` records where the contact came from — for example, the name of the integration that created it. It is set once on the contact and is not overwritten by later updates. A create without a `source` is recorded as a hand-entered `manual` contact.
+         *
+         *     ## Contacts without an email address (early access)
+         *
+         *     This is in early access: it is rolling out gradually and may not be available on your account yet. Where it isn't, a request with `endpoints` and no `email` is refused with `422` ("An email address is required to create a contact.").
+         *
+         *     Instead of `email`, send `endpoints` with exactly one entry: the phone number the contact is reached at. The contact is created with that number and identified by it from then on. Use the `contactKey` in the response to address it on the `/api/v3/contacts/keyed/{contactKey}` routes, since it has no email address to put in a path.
+         *
+         *     ```json
+         *     {
+         *       "api": true,
+         *       "endpoints": [{ "medium": "sms", "address": "+14155550171" }],
+         *       "firstName": "Pat"
+         *     }
+         *     ```
+         *
+         *     - `medium` is `sms`, or `whatsapp` where WhatsApp is enabled for your account. Any other value is refused.
+         *     - `address` must start with `+` and the country code. Spaces, dots, hyphens and brackets are allowed, and the number is stored in E.164 form. A value that isn't a valid phone number is refused.
+         *     - Send `email` or `endpoints`, not both. A request carrying both is refused with `422`. For someone you have both for, create the contact with `email` and add the phone number afterwards.
+         *     - More than one entry in `endpoints` is refused with `422`.
+         *     - If one of your contacts already holds that number, that contact is returned with `200 OK` and the request's other fields are **not** applied to it. Otherwise the contact is created and the response is `201 Created`.
+         *     - When two requests for the same number arrive at once, one of them can get `409 Conflict` ("This address was just registered. Please try again."). Retry it: the retry returns the new contact with `200 OK`.
+         *     - `firstName`, `lastName`, `tags`, `customFields` and `source` apply as they do with `email`.
+         *     - With a `channel`, the contact is subscribed to that channel, with `status` if you send one. If the number already belongs to a contact who has no email address, that contact is subscribed and returned with `200 OK`, unchanged otherwise. If the number belongs to a contact who has an email address, the request is refused with `422` (`reason`: `endpointHeldByContactWithEmail`) and nothing changes: add that person by their email address instead.
          */
         post: operations["createOrUpdateAContact"];
         delete?: never;
@@ -183,7 +208,7 @@ export interface paths {
          *     - `query` — free-text search against the contact's identifying fields.
          *     - `tags` — restrict to contacts carrying any of these tags.
          *     - `channel` — a channel slug, or `channelId` (numeric, legacy) — restrict to contacts subscribed on that channel. When both are supplied, `channel` takes precedence.
-         *     - `status` — restrict to subscriptions with this status. Requires `channelId` (or `channel`) to be meaningful.
+         *     - `status` — restrict to subscriptions with this status. `status` must be sent together with the numeric `channelId`: a request with `status` and only `channel` is refused with `400`. When you send `channel` as well, `channel` still decides which channel is searched.
          *     - `searchAfter` — the cursor from a previous response's `searchAfter`, to fetch the next page.
          *     - `pageSize` — results per page (1-100, default 25).
          */
@@ -244,6 +269,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v3/contacts/export/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an engagement events export
+         * @description Starts a CSV export of every engagement event your newsletters recorded over a date window, built in the background. Use it to pull your audience's engagement history in one file instead of calling for each contact. The request returns straight away with an `exportId`; poll **Get a contacts export** with it until the status is `ready`, then download the file from the `downloadUrl` it returns. Each download link works for 7 days.
+         *
+         *     The window runs from `from` to `to`, both days included, and can be up to 366 days long. Dates are read in UTC. For a longer history, start one export per window.
+         *
+         *     The file has one row per event, with these columns:
+         *
+         *     - **Email** — the contact the event belongs to.
+         *     - **Event** — `sent`, `opened`, `clicked`, `bounced`, or `unsubscribed`.
+         *     - **Time (UTC)** — when the event happened.
+         *     - **Newsletter** — the subject line of the newsletter the event came from.
+         *     - **Newsletter ID** — that newsletter's identifier.
+         *     - **Link** — for a click, the link that was clicked.
+         *     - **Prefetched** and **Proxied** — on an open or click, `yes` or `no` for whether it was prefetched or came through a privacy proxy, as reported by the sending service; blank where the event doesn't say. Use them to judge which engagement may not be a person reading.
+         *
+         *     A long window or a large audience takes longer to build, so poll every minute or so rather than continuously.
+         *
+         *     This is a company-level (v3) request. Authenticate with a company API key as a Bearer token.
+         */
+        post: operations["startAnEngagementEventsExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v3/contacts/exports/{exportId}": {
         parameters: {
             query?: never;
@@ -253,7 +314,7 @@ export interface paths {
         };
         /**
          * Get a contacts export
-         * @description Returns where an export started with **Start a contacts export** stands, and its download link once it's ready.
+         * @description Returns where an export started with **Start a contacts export** or **Start an engagement events export** stands, and its download link once it's ready.
          *
          *     `status` is one of:
          *
@@ -297,7 +358,7 @@ export interface paths {
         put?: never;
         /**
          * Create a tag
-         * @description Creates a new tag for your company audience, with an optional display color. Once created, apply the tag to contacts with **Update a contact**, **Apply tags to matching**, or **Apply a tag to matching contacts**.
+         * @description Creates a new tag for your company audience, with a display color. Both `name` and `color` are required. Once created, apply the tag to contacts with **Update a contact**, **Apply tags to matching**, or **Apply a tag to matching contacts**.
          *
          *     This is a company-level (v3) write. Authenticate with a company API key as a Bearer token.
          */
@@ -487,7 +548,7 @@ export interface paths {
         get: operations["getAContact"];
         /**
          * Update a contact
-         * @description Updates an existing company-level contact's profile. The contact is identified by the `{email}` in the URL, so `email` is not part of the request body.
+         * @description Updates an existing company-level contact's profile. The contact is identified by the `{email}` in the URL, so don't send `email` in the request body: a contact addressed by its email address keeps that address. Where contacts without an email address are enabled for your account (early access), a non-empty `email` sent anyway is refused with `422`, even when it is the contact's own address. Otherwise it is ignored.
          *
          *     If you don't yet know whether the contact exists, use **Create or update a contact** (`POST /api/v3/contacts`) instead — that endpoint upserts. This endpoint targets a contact that already exists.
          *
@@ -791,14 +852,21 @@ export interface paths {
         };
         /**
          * Get a contact by contact key
-         * @description Same as **Get a contact** (`GET /api/v3/contacts/{email}`), with the contact addressed by its opaque `contactKey` instead of its email address. `contactKey` is the contact's identifier on every v3 response (the `contactKey` field you get back from **Browse contacts** or **Search contacts**) — this is the only way to address a contact that has no email address, such as a phone-only contact.
+         * @description Same as **Get a contact** (`GET /api/v3/contacts/{email}`), with the contact addressed by its opaque `contactKey` instead of its email address. `contactKey` is the contact's identifier on every v3 response (the `contactKey` field you get back from **Browse contacts** or **Search contacts**) — this is the only way to address a contact that has no email address, such as a phone-only contact (contacts without an email address are in early access and may not be available on your account yet).
          *
          *     This is a company-level (v3) read. Authenticate with a company API key as a Bearer token. Accepts the same optional `channel` query parameter as **Get a contact**, including its `404`/`403` cases.
          */
         get: operations["getAContactByKey"];
         /**
          * Update a contact by contact key
-         * @description Same as **Update a contact** (`PUT /api/v3/contacts/{email}`), with the contact addressed by its `contactKey` instead of its email address — the address to use for a contact with no email, such as a phone-only contact.
+         * @description Same as **Update a contact** (`PUT /api/v3/contacts/{email}`), with the contact addressed by its `contactKey` instead of its email address — the address to use for a contact with no email, such as a phone-only contact. Contacts without an email address are in early access and may not be available on your account yet.
+         *
+         *     Early access: on accounts where it is available, sending `email` for a contact created from a phone number (its `anchor` is `endpoint`) gives that person the address. Everything the contact holds is carried onto a new contact keyed on the address, and the response returns it under a new `contactKey`; use that key from then on. A later write to the old key returns `409` with the new key in `data`, and a read of the old key returns the new contact. On accounts where it isn't available, the request is refused with `422` (`reason`: `emailOnPhoneContactUnavailable`) and nothing changes.
+         *
+         *     - An address another contact already holds is refused with `409`.
+         *     - A contact created with an email address, including one that was given its address this way, keeps it: sending `email` for one is refused with `422`.
+         *     - An empty `email`, or the address the contact already holds, is ignored, and so is any `email` where contacts without an email address aren't enabled for your account.
+         *     - A request that arrives while another change to the company's contacts is running, or while this contact is changing, can be refused with `409`. Nothing is lost; send it again.
          *
          *     This is a company-level (v3) write. Authenticate with a company API key as a Bearer token.
          */
@@ -1045,6 +1113,12 @@ export interface paths {
          * @description Returns your whole company audience's daily unique-engager rates (open / click / click-to-open / bounce) across a date window — the "Everyone" default of the engagement-over-time chart. For a single saved segment's series, use **Get a segment's engagement over time**.
          *
          *     This is a company-level (v3) read. Authenticate with a company API key as a Bearer token.
+         *
+         *     ## The result is prepared in the background
+         *
+         *     The timeline is worked out in the background, so the first request for a date window usually answers `202 Accepted` with `status: "computing"` and no `points` yet. Repeat the exact same request, with the same query parameters, every few seconds until it answers `200 OK` with `status: "ready"` and the daily `points`. Once a window has been worked out, asking for it again returns `200` straight away for a while.
+         *
+         *     `items` is an object holding `status`, `requestId` (the same for every repeat of the same request) and `points`, not the list of days itself.
          */
         get: operations["getYourWholeAudienceEngagementOverTime"];
         put?: never;
@@ -1096,10 +1170,14 @@ export interface paths {
         };
         /**
          * List system segments
-         * @description Lists Letterhead's built-in, reserved system segments — Loyalists, New & Engaged, Casual, Fading,
-         *     Ghosts, Single Newsletter, Everyone but Ghosts, and (where enabled for your account) Everyone but
-         *     Ghosts (60 days) — each with the reserved integer id it sends to. Pass that id as `segment` when
+         * @description Lists Letterhead's nine built-in, reserved system segments — Loyalists, New, Casual, Fading,
+         *     Ghosts, Single Newsletter, Everyone but Ghosts, Everyone but Ghosts (60 days), and Disengaged — each
+         *     with the reserved integer id it sends to. Pass that id as `segment` when
          *     sending a letter to target one without hard-coding a number copied out of the app.
+         *
+         *     All nine are listed on every account, but a letter can be sent to a system segment only on accounts
+         *     that use company-level audience sending. Disengaged is sent on its own: a send that combines it with
+         *     other segments is refused.
          *
          *     A separate, read-only listing from **List segments** above: a system segment is never created,
          *     updated, or deleted, and this endpoint leaves `GET /api/v3/contacts/segments` unchanged.
@@ -1787,32 +1865,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v3/letters/templates/actions/generate-from-url": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Generate a template from a URL (coming soon)
-         * @description Creates a new, empty newsletter template and dispatches a background job to populate it by fetching
-         *     an external newsletter archive URL and converting its content into Letterhead blocks with AI.
-         *
-         *     The response returns immediately with the identifier of the (initially empty) template; the blocks
-         *     populate asynchronously once the fetch-and-convert job completes.
-         *
-         *     This endpoint is not yet generally available.
-         */
-        post: operations["generateATemplateFromAURL"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v3/letters/templates/active": {
         parameters: {
             query?: never;
@@ -1999,6 +2051,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v3/letters/{letterUuid}/actions/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Schedule a letter
+         * @description Schedule an existing letter to go out at a time you choose, or as soon as possible if you leave
+         *     `date` out. Create the letter first, for example with **Create a draft**, then schedule it here.
+         *     Scheduling a letter that is already scheduled moves it to the new time.
+         *
+         *     `date` is read in the newsletter's own timezone and must be at least a minute in the future.
+         *
+         *     If the letter is an active template, Letterhead copies it into a new edition and schedules the
+         *     copy, leaving the template as it was. A letter that has already been sent can't be scheduled.
+         *
+         *     Scheduling through this endpoint isn't switched on for every account. Where it isn't, the
+         *     endpoint answers `404` with "Scheduling through the v3 API is not enabled."
+         */
+        post: operations["scheduleALetter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v3/letters/{letterUuid}/agents/actions/run-preflight": {
         parameters: {
             query?: never;
@@ -2036,7 +2118,7 @@ export interface paths {
         };
         /**
          * List agent activity on a letter
-         * @description Provided you have any preflight agents, this endpoint allows you to trigger them. The newsletter must be in a preflight _status_ - that is, `scheduling` - for the agents to actually run.
+         * @description List the agent runs and judgments for a letter.
          *
          *     `v3` endpoints expect a company API key.
          */
@@ -2881,7 +2963,9 @@ export interface paths {
          *
          *     ## Response field naming note
          *
-         *     The list response uses `image` and `position` for two fields that the **Get a promotion** endpoint exposes as `imageUrl` and `zone`. Same data, different keys — this is a legacy inconsistency in the API. Treat them as aliases. The same applies to `promotionCampaignUid` (list) vs the campaign-uid embedded in the show response.
+         *     The list response uses `image` for the field that the **Get a promotion** endpoint exposes as `imageUrl`. Same data, different key — this is a legacy inconsistency in the API. The same applies to `promotionCampaignUid` (list) vs the campaign-uid embedded in the show response.
+         *
+         *     `position` is **not** an alias of `zone`: it is an integer, the zone code (`1` = A through `10` = J) or the auto-inject position. Each item also carries a separate `zone` letter field (null when the promotion has no zone), plus `type` (integer or null), `autoInject` (boolean) and `autoInjectPosition` (integer).
          */
         get: operations["listPromotions"];
         put?: never;
@@ -3146,20 +3230,26 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List promotion listings
+         * List promotion listings (coming soon)
          * @description List the placements (self-serve marketplace listings) your company offers for sale to
          *     advertisers. This is the publisher-authenticated management view; the unauthenticated public
          *     storefront advertisers browse is a separate, non-`v3` surface.
          *
          *     `v3` endpoints expect a company API key.
+         *
+         *     This endpoint is not yet generally available: until it is released to your account, requests return
+         *     `404`.
          */
         get: operations["listPromotionListings"];
         put?: never;
         /**
-         * Create a promotion listing
+         * Create a promotion listing (coming soon)
          * @description Create a new self-serve marketplace listing — a placement your company offers for sale.
          *
          *     `v3` endpoints expect a company API key.
+         *
+         *     This endpoint is not yet generally available: until it is released to your account, requests return
+         *     `404`.
          */
         post: operations["createPromotionListing"];
         delete?: never;
@@ -3178,18 +3268,24 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Update a promotion listing
+         * Update a promotion listing (coming soon)
          * @description Partial update of a promotion listing — every field is optional and only the fields sent are
          *     changed. Sending `channels` replaces the listing's whole channel set.
          *
          *     `v3` endpoints expect a company API key.
+         *
+         *     This endpoint is not yet generally available: until it is released to your account, requests return
+         *     `404`.
          */
         post: operations["updatePromotionListing"];
         /**
-         * Delete a promotion listing
+         * Delete a promotion listing (coming soon)
          * @description Delete a promotion listing. Returns no content on success.
          *
          *     `v3` endpoints expect a company API key.
+         *
+         *     This endpoint is not yet generally available: until it is released to your account, requests return
+         *     `404`.
          */
         delete: operations["deletePromotionListing"];
         options?: never;
@@ -3205,12 +3301,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List promotion purchases
+         * List promotion purchases (coming soon)
          * @description List every purchase ever made against your company's promotion listings — a purchase stays
          *     listed for its whole lifecycle (not just while pending review), so check each item's `status`
          *     to see what's still actionable.
          *
          *     `v3` endpoints expect a company API key.
+         *
+         *     This endpoint is not yet generally available: until it is released to your account, requests return
+         *     `404`.
          */
         get: operations["listPromotionPurchases"];
         put?: never;
@@ -3229,12 +3328,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Preview a purchase's ad creative
+         * Preview a purchase's ad creative (coming soon)
          * @description Render the advertiser-submitted creative for a pending purchase and return it directly as
          *     `text/html` (not the usual JSON envelope) — used by the publisher to review the ad before
          *     approving it.
          *
          *     `v3` endpoints expect a company API key.
+         *
+         *     This endpoint is not yet generally available: until it is released to your account, requests return
+         *     `404`.
          */
         get: operations["previewPromotionPurchase"];
         put?: never;
@@ -3255,12 +3357,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Review a promotion purchase
+         * Review a promotion purchase (coming soon)
          * @description The publisher's review decision on a pending purchase: approve it, reject it, or request
          *     changes from the advertiser. `feedback` is required when rejecting or requesting changes, so
          *     the buyer knows why. A purchase's payment status is never editable here.
          *
          *     `v3` endpoints expect a company API key.
+         *
+         *     This endpoint is not yet generally available: until it is released to your account, requests return
+         *     `404`.
          */
         post: operations["reviewPromotionPurchase"];
         delete?: never;
@@ -3911,7 +4016,7 @@ export interface paths {
          *
          *     - `1` — **Clicks.** One row per link per edition: URL, total clicks, unique clicks, the edition, its letter ID, and the newsletter.
          *     - `2` — **Engagement.** One row per edition published in the range: sent, delivered, accepted, bounces (hard and soft, with rates), total opens, unique opens, unique confirmed opens, total clicks, unique clicks, and unsubscribes.
-         *     - `3` — **Growth.** One row per newsletter: total audience, subscribers, new subscribers, not subscribed, pending opt-in, unsubscribed, and cleaned, plus the size of each engagement group (Loyalists, New & Engaged, Casual, Fading, Ghosts, Single Newsletter) and how much each changed over the range.
+         *     - `3` — **Growth.** One row per newsletter: total audience, subscribers, new subscribers, not subscribed, pending opt-in, unsubscribed, and cleaned, plus the size of each engagement group (Loyalists, New, Casual, Fading, Ghosts, Single Newsletter) and how much each changed over the range.
          *
          *     These are rolled-up figures per edition, per link, or per newsletter. They don't list individual contacts — to read one contact's engagement, use **Get a contact's engagement breakdown**.
          *
@@ -4108,7 +4213,9 @@ export interface paths {
         put?: never;
         /**
          * Reactivate and restart an automation
-         * @description This endpoint restarts the specified automation, in the event that as part of editorial -- someone didn't republish a change -- the automation disabled itself. Yep - this is a pretty specific use-case. The unpublished template will be published and then subsequently available to future automation use - and then the automation itself will be re-enabled.
+         * @description This endpoint restarts an automation that stopped because its template was switched off -- for example, someone didn't republish a change as part of editorial and the automation disabled itself. Yep - this is a pretty specific use-case. The unpublished template will be published and then subsequently available to future automation use - and then the automation itself will be re-enabled.
+         *
+         *     The automation resumes on its normal schedule. No newsletter is sent by this call. If the automation hasn't stopped on an error, nothing changes and the call returns `200`. An automation that stopped for any other reason (for example, no template selected, repeated content, a deleted segment, or an unavailable email provider connection) cannot be reactivated this way and returns `422` with a message naming what to fix first.
          *
          *     Our `v3` endpoints require a company-level API key.
          */
@@ -4132,9 +4239,11 @@ export interface paths {
          *     matching `PUT` endpoint read and set the signed-in user's email notification preference for one
          *     event at a time. `eventSlug` accepts the two automation events
          *     (`automation_deactivated`, `automation_template_reactivated`) as well as Letterhead's other
-         *     notification events (imports/exports finishing, a review being requested, an AI text generation
-         *     failing, new comments, a duplicate email being detected, an RSS feed failure, a system or webhook
-         *     failure, a goal being reached, and an Analyze agent finishing).
+         *     notification events (imports/exports finishing, an email being sent, a review being requested,
+         *     an AI text generation failing, new comments, a duplicate email being detected, an RSS feed
+         *     failure, a system or webhook failure, a goal being reached, an Analyze agent finishing, a
+         *     scheduled newsletter that couldn't be sent, and a sending domain's warm-up being held or
+         *     paused). The accepted values are listed on the `eventSlug` parameter.
          *
          *     This reads the current user's own preference, so it authenticates as a signed-in user rather than
          *     a company API key and is not available to external integrations.
@@ -4264,8 +4373,8 @@ export interface paths {
          *     **Authorization:** Bearer token (company-level API key). The caller must be a company
          *     administrator, and a company administrator sees only their own company's sends.
          *
-         *     **Availability:** Requires your tenant to be opted into transactional email, and send status
-         *     to be enabled for your account. Where either is off, this answers `404`.
+         *     **Availability:** Requires your tenant to be opted into transactional email (the same
+         *     deployment setting `actions/send` needs). Where it is off, this answers `404`.
          *
          *     **Statuses:**
          *     - `queued` — Letterhead has the send and has not yet had a final answer from SparkPost.
@@ -4303,8 +4412,8 @@ export interface paths {
          *     **Authorization:** Bearer token (company-level API key). The caller must be a company
          *     administrator, and a company administrator sees only their own company's sends.
          *
-         *     **Availability:** Requires your tenant to be opted into transactional email, and send status
-         *     to be enabled for your account. Where either is off, this answers `404`.
+         *     **Availability:** Requires your tenant to be opted into transactional email (the same
+         *     deployment setting `actions/send` needs). Where it is off, this answers `404`.
          *
          *     **Window:** `from` and `to` filter by when each send was made, as in
          *     `GET /api/v3/transactionals/tags/metrics`. The window defaults to the last 90 days and cannot
@@ -4398,26 +4507,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v3/teams/virtual-company-admin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create a virtual company and its administrator
-         * @description On a shared tenant where one org's brands are grouped into separate companies, creates the company (if it doesn't already exist) and grants the given email address company-administrator access to it.
-         */
-        post: operations["createAVirtualCompanyAdmin"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v3/teams/company": {
         parameters: {
             query?: never;
@@ -4457,7 +4546,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a company team member
-         * @description Removes the given team member's access to your company.
+         * @description Removes the given team member's access to your company. Where your billing is managed in Letterhead, a company API key can't remove someone who holds billing access.
          */
         delete: operations["removeACompanyTeamMember"];
         options?: never;
@@ -4507,7 +4596,7 @@ export interface paths {
         put?: never;
         /**
          * Update an agent
-         * @description Update an agent's name, guidelines, run mode, or channel scope. Only the fields present in the request body change.
+         * @description Update an agent's name, guidelines, run mode, frequency, or channel scope. Only the fields present in the request body change.
          */
         post: operations["updateAnAgent"];
         /**
@@ -4534,7 +4623,7 @@ export interface paths {
         put?: never;
         /**
          * Activate an agent
-         * @description Activate an agent so it starts running on its configured schedule.
+         * @description Activate an agent so it starts running: Preflight agents on your letters, Analyze agents on their schedule.
          */
         post: operations["activateAnAgent"];
         delete?: never;
@@ -4729,7 +4818,7 @@ export interface paths {
         put?: never;
         /**
          * Run an agent
-         * @description Run an agent against a resource — currently a letter — identified by `resourceUniqueId`. Returns the created run.
+         * @description Run an agent against a resource — currently a letter — identified by `resourceUniqueId`. Returns the created run. Only Preflight agents can be run this way (an Analyze agent gets a 422), and the agent must be active with retries left.
          */
         post: operations["runAnAgentOnAResource"];
         delete?: never;
@@ -5080,8 +5169,21 @@ export interface operations {
                  *     }
                  */
                 "application/json": {
-                    /** @description The contact's email address. Identifies the contact for the upsert. */
-                    email: string;
+                    /**
+                     * Format: email
+                     * @description The contact's email address, matched on for the upsert. Required unless `endpoints` is sent (early access); send one or the other, not both.
+                     */
+                    email?: string;
+                    /** @description Early access. Instead of `email`, the one phone number to create the contact with. See *Contacts without an email address* above. */
+                    endpoints?: {
+                        /**
+                         * @description `sms`, or `whatsapp` where WhatsApp is enabled for your account.
+                         * @enum {string}
+                         */
+                        medium: "sms" | "whatsapp";
+                        /** @description The phone number, starting with `+` and the country code. Spaces, dots, hyphens and brackets are allowed. */
+                        address: string;
+                    }[];
                     /** @description The contact's first name. */
                     firstName?: string;
                     /** @description The contact's last name. */
@@ -5095,11 +5197,18 @@ export interface operations {
                     };
                     /** @description Origin label for where the contact came from. Recorded once and never overwritten. Defaults to `manual` when omitted. See below. */
                     source?: string;
+                    /** @description A channel slug. Subscribes the contact to that channel. See *Channel subscription* above. */
+                    channel?: string;
+                    /**
+                     * @description The status of that channel subscription, read only when `channel` is sent. `1` (Subscribed), `2` (Unsubscribed) or `3` (Cleaned); defaults to `1`.
+                     * @enum {integer}
+                     */
+                    status?: 1 | 2 | 3;
                 };
             };
         };
         responses: {
-            /** @description Existing contact updated. Same response shape as `201` below, and as `GET /api/v3/contacts/{email}`. */
+            /** @description Existing contact updated, or, for a request with `endpoints` (early access), the contact already holding that number, returned unchanged apart from any `channel` subscription. Same response shape as `201` below, and as `GET /api/v3/contacts/{email}`. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5155,7 +5264,15 @@ export interface operations {
                     "application/json": {
                         /** @description The created or updated contact. Full field list under `GET /api/v3/contacts/{email}`. */
                         items?: {
+                            /** @description The contact's email address. Empty for a contact created from `endpoints`. */
                             email?: string;
+                            /** @description The contact's opaque 64-character hex key, used to address it on the `/api/v3/contacts/keyed/{contactKey}` routes. */
+                            contactKey?: string;
+                            /**
+                             * @description What the contact was created with, `email` or a phone number from `endpoints` (`endpoint`, early access).
+                             * @enum {string}
+                             */
+                            anchor?: "email" | "endpoint";
                             firstName?: string;
                             lastName?: string;
                             tags?: string[];
@@ -5446,8 +5563,9 @@ export interface operations {
                     query?: string;
                     /** @description A channel slug. Takes precedence over `channelId` when both are supplied. */
                     channel?: string;
-                    /** @description A channel's numeric id (legacy alternative to `channel`). */
+                    /** @description A channel's numeric id (legacy alternative to `channel`). Required whenever `status` is sent. */
                     channelId?: number;
+                    /** @description Restrict to subscriptions with this status. Requires `channelId`; `channel` alone is refused. */
                     status?: number;
                     /** @description Pagination cursor from a previous response's `searchAfter`. */
                     searchAfter?: string;
@@ -5625,11 +5743,11 @@ export interface operations {
                     channel?: string;
                     /** @description Optional explicit email allow-list, AND'd into the query. Up to 10,000 entries. */
                     emails?: string[];
-                    /** @description Optional explicit contact-key allow-list — the email-less counterpart to `emails`, so an endpoint-anchored (phone-only) contact can be in a hand-picked selection. Each entry is the contact's opaque 64-character hex key. Up to 10,000 entries. */
+                    /** @description Optional explicit contact-key allow-list — the email-less counterpart to `emails`, so an endpoint-anchored (phone-only) contact can be in a hand-picked selection. Each entry is the contact's opaque 64-character hex key. Up to 10,000 entries. Phone-only contacts are in early access and may not be available on your account yet. */
                     contactKeys?: string[];
-                    /** @description Restrict to contacts that do (`true`) or don't (`false`) have an email address. `hasEmail=false` is the email-less (endpoint-anchored) cohort — for example a phone-only contact. Omit for no constraint. */
+                    /** @description Restrict to contacts that do (`true`) or don't (`false`) have an email address. `hasEmail=false` is the email-less (endpoint-anchored) cohort — for example a phone-only contact (early access). Omit for no constraint. */
                     hasEmail?: boolean;
-                    /** @description Restrict to contacts that do (`true`) or don't (`false`) have an active messaging endpoint (for example a verified phone number). `hasPhone=true` combined with `hasEmail=false` is the SMS-only cohort. Omit for no constraint. */
+                    /** @description Restrict to contacts that do (`true`) or don't (`false`) have an active messaging endpoint (for example a verified phone number). `hasPhone=true` combined with `hasEmail=false` is the SMS-only cohort (early access). Omit for no constraint. */
                     hasPhone?: boolean;
                 };
             };
@@ -5785,12 +5903,85 @@ export interface operations {
             };
         };
     };
+    startAnEngagementEventsExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "from": "2026-01-01",
+                 *       "to": "2026-03-31",
+                 *       "eventTypes": [
+                 *         "opened",
+                 *         "clicked"
+                 *       ]
+                 *     }
+                 */
+                "application/json": {
+                    /**
+                     * Format: date
+                     * @description The first day of the window (`YYYY-MM-DD`), included.
+                     */
+                    from: string;
+                    /**
+                     * Format: date
+                     * @description The last day of the window (`YYYY-MM-DD`), included. Must be on or after `from`, and no more than 366 days after it counting both days.
+                     */
+                    to: string;
+                    /** @description The kinds of event to include. At least one. */
+                    eventTypes: ("sent" | "opened" | "clicked" | "bounced" | "unsubscribed")[];
+                };
+            };
+        };
+        responses: {
+            /** @description The export has started. Poll **Get a contacts export** with the returned `exportId`. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": {
+                     *         "exportId": "events-20261208_141502-Vq3kT9xLm2Pz8RwYc4HnJd6F",
+                     *         "status": "processing"
+                     *       },
+                     *       "message": "Your export has started. Poll its status for the download link.",
+                     *       "total": 0
+                     *     }
+                     */
+                    "application/json": {
+                        items?: {
+                            /** @description Identifies this export. Pass it to **Get a contacts export**. */
+                            exportId?: string;
+                            /** @description Always `processing` when the export has just started. */
+                            status?: string;
+                        };
+                        message?: string;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description A date isn't in `YYYY-MM-DD` form, `to` is before `from`, the window is longer than 366 days, or `eventTypes` is empty or holds a value not listed above. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getAContactsExport: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The `exportId` returned by **Start a contacts export**. */
+                /** @description The `exportId` returned by **Start a contacts export** or **Start an engagement events export**. */
                 exportId: string;
             };
             cookie?: never;
@@ -5911,7 +6102,7 @@ export interface operations {
                 "application/json": {
                     /** @description Letters, numbers, hyphens, underscores, and spaces only. */
                     name: string;
-                    /** @description A hex color, e.g. `#4287f5`. */
+                    /** @description Required. A 6-digit hex color, such as `#4287f5`. */
                     color: string;
                 };
             };
@@ -6347,11 +6538,11 @@ export interface operations {
                     untagged?: boolean;
                     /** @description Optional allow-list — when present, only these emails (still narrowed by any other filters) are tagged. */
                     emails?: string[];
-                    /** @description Optional contact-key allow-list — the email-less counterpart to `emails`, for the same "selected rows" path, carrying opaque 64-character hex contact keys so an endpoint-anchored (phone-only) contact can be in a hand-picked selection. Unions with `emails`. */
+                    /** @description Optional contact-key allow-list — the email-less counterpart to `emails`, for the same "selected rows" path, carrying opaque 64-character hex contact keys so an endpoint-anchored (phone-only) contact can be in a hand-picked selection. Unions with `emails`. Phone-only contacts are in early access and may not be available on your account yet. */
                     contactKeys?: string[];
                     /** @description Restrict the match to contacts that do (`true`) or don't (`false`) have an email address. Omit for no constraint. */
                     hasEmail?: boolean;
-                    /** @description Restrict the match to contacts that do (`true`) or don't (`false`) have an active messaging endpoint. `hasPhone=true` combined with `hasEmail=false` is the SMS-only cohort. Omit for no constraint. */
+                    /** @description Restrict the match to contacts that do (`true`) or don't (`false`) have an active messaging endpoint. `hasPhone=true` combined with `hasEmail=false` is the SMS-only cohort (early access). Omit for no constraint. */
                     hasPhone?: boolean;
                 };
             };
@@ -7253,7 +7444,8 @@ export interface operations {
                  *     }
                  */
                 "application/json": {
-                    status?: number;
+                    /** @description The new subscription status. See the status table on **Add or update subscriptions in bulk**. */
+                    status: number;
                 };
             };
         };
@@ -7395,7 +7587,17 @@ export interface operations {
         };
         requestBody: {
             content: {
+                /**
+                 * @example {
+                 *       "firstName": "Avery"
+                 *     }
+                 */
                 "application/json": {
+                    /**
+                     * Format: email
+                     * @description Early access. Gives a contact created from a phone number an email address, returning it under a new `contactKey`. See above.
+                     */
+                    email?: string;
                     /** @description The contact's first name. */
                     firstName?: string;
                     /** @description The contact's last name. */
@@ -7711,6 +7913,15 @@ export interface operations {
         };
         requestBody: {
             content: {
+                /**
+                 * @example {
+                 *       "channels": [
+                 *         "weekly-digest",
+                 *         "breaking-news"
+                 *       ],
+                 *       "status": 1
+                 *     }
+                 */
                 "application/json": {
                     /** @description Channel slugs to subscribe (preferred). 1–200 entries, each unique. */
                     channels: string[];
@@ -7756,7 +7967,8 @@ export interface operations {
                  *     }
                  */
                 "application/json": {
-                    status?: number;
+                    /** @description The new subscription status. See the status table on **Add or update subscriptions in bulk**. */
+                    status: number;
                 };
             };
         };
@@ -7828,7 +8040,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 200 OK */
+            /** @description 200 OK. The timeline is ready. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7836,47 +8048,107 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "items": [
-                     *         {
-                     *           "date": "2026-06-07",
-                     *           "deliveredContacts": 21400,
-                     *           "uniqueOpeners": 9800,
-                     *           "uniqueClickers": 1220,
-                     *           "bouncedContacts": 68,
-                     *           "openRate": 45.8,
-                     *           "clickRate": 5.7,
-                     *           "clickToOpenRate": 12.4,
-                     *           "bounceRate": 0.3
-                     *         },
-                     *         {
-                     *           "date": "2026-06-14",
-                     *           "deliveredContacts": 21650,
-                     *           "uniqueOpeners": 10120,
-                     *           "uniqueClickers": 1340,
-                     *           "bouncedContacts": 54,
-                     *           "openRate": 46.7,
-                     *           "clickRate": 6.2,
-                     *           "clickToOpenRate": 13.2,
-                     *           "bounceRate": 0.2
-                     *         }
-                     *       ],
+                     *       "items": {
+                     *         "status": "ready",
+                     *         "requestId": "3f2b8c1e9d7a4b6c8e0f1a2b3c4d5e6f",
+                     *         "points": [
+                     *           {
+                     *             "date": "2026-06-07",
+                     *             "deliveredContacts": 21400,
+                     *             "uniqueOpeners": 9800,
+                     *             "uniqueClickers": 1220,
+                     *             "bouncedContacts": 68,
+                     *             "openRate": 45.8,
+                     *             "clickRate": 5.7,
+                     *             "clickToOpenRate": 12.4,
+                     *             "bounceRate": 0.3
+                     *           },
+                     *           {
+                     *             "date": "2026-06-14",
+                     *             "deliveredContacts": 21650,
+                     *             "uniqueOpeners": 10120,
+                     *             "uniqueClickers": 1340,
+                     *             "bouncedContacts": 54,
+                     *             "openRate": 46.7,
+                     *             "clickRate": 6.2,
+                     *             "clickToOpenRate": 13.2,
+                     *             "bounceRate": 0.2
+                     *           }
+                     *         ]
+                     *       },
                      *       "message": "Audience engagement timeline retrieved.",
                      *       "total": 2
                      *     }
                      */
                     "application/json": {
                         items?: {
-                            date?: string;
-                            deliveredContacts?: number;
-                            uniqueOpeners?: number;
-                            uniqueClickers?: number;
-                            bouncedContacts?: number;
-                            openRate?: number;
-                            clickRate?: number;
-                            clickToOpenRate?: number;
-                            bounceRate?: number;
-                        }[];
+                            /**
+                             * @description `ready` when `points` holds the timeline.
+                             * @enum {string}
+                             */
+                            status?: "ready" | "computing";
+                            /** @description Identifies this request. Repeating the same request returns the same value. */
+                            requestId?: string;
+                            /** @description One entry per day in the window. Rates are percentages. */
+                            points?: {
+                                date?: string;
+                                deliveredContacts?: number;
+                                uniqueOpeners?: number;
+                                uniqueClickers?: number;
+                                bouncedContacts?: number;
+                                openRate?: number;
+                                clickRate?: number;
+                                clickToOpenRate?: number;
+                                bounceRate?: number;
+                            }[];
+                        };
                         message?: string;
+                        /** @description The number of days in `points`; `0` while computing. */
+                        total?: number;
+                    };
+                };
+            };
+            /** @description 202 Accepted. The timeline is still being prepared. Repeat the same request until it returns `200`. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": {
+                     *         "status": "computing",
+                     *         "requestId": "3f2b8c1e9d7a4b6c8e0f1a2b3c4d5e6f",
+                     *         "points": []
+                     *       },
+                     *       "message": "Audience engagement timeline is being computed.",
+                     *       "total": 0
+                     *     }
+                     */
+                    "application/json": {
+                        items?: {
+                            /**
+                             * @description `computing` while the timeline is being prepared.
+                             * @enum {string}
+                             */
+                            status?: "ready" | "computing";
+                            /** @description Identifies this request. Repeating the same request returns the same value. */
+                            requestId?: string;
+                            /** @description Empty while computing. */
+                            points?: {
+                                date?: string;
+                                deliveredContacts?: number;
+                                uniqueOpeners?: number;
+                                uniqueClickers?: number;
+                                bouncedContacts?: number;
+                                openRate?: number;
+                                clickRate?: number;
+                                clickToOpenRate?: number;
+                                bounceRate?: number;
+                            }[];
+                        };
+                        message?: string;
+                        /** @description The number of days in `points`; `0` while computing. */
                         total?: number;
                     };
                 };
@@ -8009,38 +8281,6 @@ export interface operations {
                                     /** @description The clicked URL. */
                                     url: string;
                                 } | {
-                                    /** @description Channel identifier (slug) the engagement is evaluated against. */
-                                    channel: string;
-                                    /** @enum {string} */
-                                    type: "openedEdition";
-                                    /** @description `recently_published` or `specific_emails`. */
-                                    mode: string;
-                                    /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                                    numberOfEmails?: number;
-                                    /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                                    newsletterIds?: string[];
-                                    /** @description Minimum number of matching editions required. */
-                                    minimum: number;
-                                    /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                                    maximum?: number | null;
-                                } | {
-                                    /** @description Channel identifier (slug) the engagement is evaluated against. */
-                                    channel: string;
-                                    /** @enum {string} */
-                                    type: "clickedLink";
-                                    /** @description `recently_published` or `specific_emails`. */
-                                    mode: string;
-                                    /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                                    numberOfEmails?: number;
-                                    /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                                    newsletterIds?: string[];
-                                    /** @description Minimum number of matching editions required. */
-                                    minimum: number;
-                                    /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                                    maximum?: number | null;
-                                    /** @description Narrow to these specific link URLs. Omit or leave empty to match a click on any link. */
-                                    linkUrls?: string[];
-                                } | {
                                     /** @enum {string} */
                                     type: "geoRadius";
                                     /** @description Center latitude, -90 to 90. */
@@ -8152,38 +8392,6 @@ export interface operations {
                             /** @description The clicked URL. */
                             url: string;
                         } | {
-                            /** @description Channel identifier (slug) the engagement is evaluated against. */
-                            channel: string;
-                            /** @enum {string} */
-                            type: "openedEdition";
-                            /** @description `recently_published` or `specific_emails`. */
-                            mode: string;
-                            /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                            numberOfEmails?: number;
-                            /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                            newsletterIds?: string[];
-                            /** @description Minimum number of matching editions required. */
-                            minimum: number;
-                            /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                            maximum?: number | null;
-                        } | {
-                            /** @description Channel identifier (slug) the engagement is evaluated against. */
-                            channel: string;
-                            /** @enum {string} */
-                            type: "clickedLink";
-                            /** @description `recently_published` or `specific_emails`. */
-                            mode: string;
-                            /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                            numberOfEmails?: number;
-                            /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                            newsletterIds?: string[];
-                            /** @description Minimum number of matching editions required. */
-                            minimum: number;
-                            /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                            maximum?: number | null;
-                            /** @description Narrow to these specific link URLs. Omit or leave empty to match a click on any link. */
-                            linkUrls?: string[];
-                        } | {
                             /** @enum {string} */
                             type: "geoRadius";
                             /** @description Center latitude, -90 to 90. */
@@ -8292,38 +8500,6 @@ export interface operations {
                                     /** @description The clicked URL. */
                                     url: string;
                                 } | {
-                                    /** @description Channel identifier (slug) the engagement is evaluated against. */
-                                    channel: string;
-                                    /** @enum {string} */
-                                    type: "openedEdition";
-                                    /** @description `recently_published` or `specific_emails`. */
-                                    mode: string;
-                                    /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                                    numberOfEmails?: number;
-                                    /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                                    newsletterIds?: string[];
-                                    /** @description Minimum number of matching editions required. */
-                                    minimum: number;
-                                    /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                                    maximum?: number | null;
-                                } | {
-                                    /** @description Channel identifier (slug) the engagement is evaluated against. */
-                                    channel: string;
-                                    /** @enum {string} */
-                                    type: "clickedLink";
-                                    /** @description `recently_published` or `specific_emails`. */
-                                    mode: string;
-                                    /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                                    numberOfEmails?: number;
-                                    /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                                    newsletterIds?: string[];
-                                    /** @description Minimum number of matching editions required. */
-                                    minimum: number;
-                                    /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                                    maximum?: number | null;
-                                    /** @description Narrow to these specific link URLs. Omit or leave empty to match a click on any link. */
-                                    linkUrls?: string[];
-                                } | {
                                     /** @enum {string} */
                                     type: "geoRadius";
                                     /** @description Center latitude, -90 to 90. */
@@ -8386,7 +8562,7 @@ export interface operations {
                      *         {
                      *           "id": 100002,
                      *           "key": "newEngaged",
-                     *           "name": "New & Engaged"
+                     *           "name": "New"
                      *         },
                      *         {
                      *           "id": 100003,
@@ -8412,10 +8588,20 @@ export interface operations {
                      *           "id": 100007,
                      *           "key": "everyoneButGhosts",
                      *           "name": "Everyone but Ghosts"
+                     *         },
+                     *         {
+                     *           "id": 100008,
+                     *           "key": "everyoneButSixtyDayGhosts",
+                     *           "name": "Everyone but Ghosts (60 days)"
+                     *         },
+                     *         {
+                     *           "id": 100009,
+                     *           "key": "disengaged",
+                     *           "name": "Disengaged"
                      *         }
                      *       ],
                      *       "message": "System segments retrieved.",
-                     *       "total": 7
+                     *       "total": 9
                      *     }
                      */
                     "application/json": {
@@ -8531,38 +8717,6 @@ export interface operations {
                                     /** @description The clicked URL. */
                                     url: string;
                                 } | {
-                                    /** @description Channel identifier (slug) the engagement is evaluated against. */
-                                    channel: string;
-                                    /** @enum {string} */
-                                    type: "openedEdition";
-                                    /** @description `recently_published` or `specific_emails`. */
-                                    mode: string;
-                                    /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                                    numberOfEmails?: number;
-                                    /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                                    newsletterIds?: string[];
-                                    /** @description Minimum number of matching editions required. */
-                                    minimum: number;
-                                    /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                                    maximum?: number | null;
-                                } | {
-                                    /** @description Channel identifier (slug) the engagement is evaluated against. */
-                                    channel: string;
-                                    /** @enum {string} */
-                                    type: "clickedLink";
-                                    /** @description `recently_published` or `specific_emails`. */
-                                    mode: string;
-                                    /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                                    numberOfEmails?: number;
-                                    /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                                    newsletterIds?: string[];
-                                    /** @description Minimum number of matching editions required. */
-                                    minimum: number;
-                                    /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                                    maximum?: number | null;
-                                    /** @description Narrow to these specific link URLs. Omit or leave empty to match a click on any link. */
-                                    linkUrls?: string[];
-                                } | {
                                     /** @enum {string} */
                                     type: "geoRadius";
                                     /** @description Center latitude, -90 to 90. */
@@ -8673,38 +8827,6 @@ export interface operations {
                             /** @description The clicked URL. */
                             url: string;
                         } | {
-                            /** @description Channel identifier (slug) the engagement is evaluated against. */
-                            channel: string;
-                            /** @enum {string} */
-                            type: "openedEdition";
-                            /** @description `recently_published` or `specific_emails`. */
-                            mode: string;
-                            /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                            numberOfEmails?: number;
-                            /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                            newsletterIds?: string[];
-                            /** @description Minimum number of matching editions required. */
-                            minimum: number;
-                            /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                            maximum?: number | null;
-                        } | {
-                            /** @description Channel identifier (slug) the engagement is evaluated against. */
-                            channel: string;
-                            /** @enum {string} */
-                            type: "clickedLink";
-                            /** @description `recently_published` or `specific_emails`. */
-                            mode: string;
-                            /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                            numberOfEmails?: number;
-                            /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                            newsletterIds?: string[];
-                            /** @description Minimum number of matching editions required. */
-                            minimum: number;
-                            /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                            maximum?: number | null;
-                            /** @description Narrow to these specific link URLs. Omit or leave empty to match a click on any link. */
-                            linkUrls?: string[];
-                        } | {
                             /** @enum {string} */
                             type: "geoRadius";
                             /** @description Center latitude, -90 to 90. */
@@ -8812,38 +8934,6 @@ export interface operations {
                                     letterUniqueId: string;
                                     /** @description The clicked URL. */
                                     url: string;
-                                } | {
-                                    /** @description Channel identifier (slug) the engagement is evaluated against. */
-                                    channel: string;
-                                    /** @enum {string} */
-                                    type: "openedEdition";
-                                    /** @description `recently_published` or `specific_emails`. */
-                                    mode: string;
-                                    /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                                    numberOfEmails?: number;
-                                    /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                                    newsletterIds?: string[];
-                                    /** @description Minimum number of matching editions required. */
-                                    minimum: number;
-                                    /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                                    maximum?: number | null;
-                                } | {
-                                    /** @description Channel identifier (slug) the engagement is evaluated against. */
-                                    channel: string;
-                                    /** @enum {string} */
-                                    type: "clickedLink";
-                                    /** @description `recently_published` or `specific_emails`. */
-                                    mode: string;
-                                    /** @description Number of recently-published editions to consider, 1-50. Used only with mode=recently_published. */
-                                    numberOfEmails?: number;
-                                    /** @description Specific edition unique identifiers to consider. Used only with mode=specific_emails. */
-                                    newsletterIds?: string[];
-                                    /** @description Minimum number of matching editions required. */
-                                    minimum: number;
-                                    /** @description Optional maximum number of matching editions. Omit for no upper bound. */
-                                    maximum?: number | null;
-                                    /** @description Narrow to these specific link URLs. Omit or leave empty to match a click on any link. */
-                                    linkUrls?: string[];
                                 } | {
                                     /** @enum {string} */
                                     type: "geoRadius";
@@ -10674,36 +10764,11 @@ export interface operations {
             };
         };
     };
-    generateATemplateFromAURL: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": {
-                    /** @example https://example.com/newsletter-archive */
-                    url?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     listActiveTemplates: {
         parameters: {
-            query: {
-                /** @description `string[]` | An array of channel identifiers (or channel "slugs"). */
-                "channels[]": string[];
+            query?: {
+                /** @description (optional) `string[]` | Channel identifiers (or channel "slugs") to narrow the list to. Leave it out to list active templates from every channel in your company. Your company-wide templates are always included. */
+                "channels[]"?: string[];
             };
             header?: never;
             path?: never;
@@ -10929,12 +10994,42 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful response */
+            /**
+             * @description The updated letter. Unlike most v3 responses, the letter's fields come back at the top level
+             *     of the response rather than inside `items`. The fields below are the ones to rely on.
+             */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    /**
+                     * @example {
+                     *       "uniqueId": "ludctamgd6",
+                     *       "title": "This week's edition",
+                     *       "subtitle": "Everything you need to know",
+                     *       "channelSlug": "an-example-channel",
+                     *       "publicationStatus": 3,
+                     *       "publicationDate": "",
+                     *       "emailTemplate": "<!DOCTYPE html><html>…</html>",
+                     *       "useComposer": true,
+                     *       "createdAt": "2026-05-06 12:24:09",
+                     *       "updatedAt": "2026-05-06 12:30:41"
+                     *     }
+                     */
+                    "application/json": {
+                        uniqueId?: string;
+                        title?: string;
+                        subtitle?: string;
+                        channelSlug?: string;
+                        publicationStatus?: number;
+                        publicationDate?: string;
+                        emailTemplate?: string;
+                        useComposer?: boolean;
+                        createdAt?: string;
+                        updatedAt?: string;
+                    };
+                };
             };
         };
     };
@@ -11005,7 +11100,7 @@ export interface operations {
                  *     }
                  */
                 "application/json": {
-                    channel?: string;
+                    channel: string;
                     subject?: string;
                     /** @description (optional) Override the template's subtitle (email preview text) for this draft edition. Max 191 chars. Omit or send null to keep the template's existing subtitle. */
                     subtitle?: string;
@@ -11021,12 +11116,60 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Create a draft from a template */
+            /** @description The new edition, created from the template */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    /**
+                     * @example {
+                     *       "items": {
+                     *         "uniqueId": "04c87gaemo",
+                     *         "channel": "an-example-channel",
+                     *         "title": "Who doesn't love a good movie?",
+                     *         "subtitle": "",
+                     *         "emailTemplate": "<!DOCTYPE html><html>…</html>",
+                     *         "publicationStatus": 7,
+                     *         "publicationDate": "",
+                     *         "publicationDateOffset": "-08:00",
+                     *         "publicationDateTzCode": "America/Los_Angeles",
+                     *         "private": false,
+                     *         "senderUniqueId": null,
+                     *         "useComposer": true,
+                     *         "editor": "composer",
+                     *         "createdAt": "2026-05-06 12:24:09",
+                     *         "updatedAt": "2026-05-06 12:24:10"
+                     *       },
+                     *       "message": "Edition created from template ludctamgd6.",
+                     *       "total": 1
+                     *     }
+                     */
+                    "application/json": {
+                        items?: {
+                            /** @description The new edition. The template itself is left as it was. */
+                            uniqueId?: string;
+                            /** @description The channel's slug. */
+                            channel?: string;
+                            title?: string;
+                            subtitle?: string;
+                            emailTemplate?: string;
+                            publicationStatus?: number;
+                            publicationDate?: string;
+                            publicationDateOffset?: string;
+                            publicationDateTzCode?: string;
+                            private?: boolean;
+                            /** @description `null` when the edition has no sender set. */
+                            senderUniqueId?: string | null;
+                            useComposer?: boolean;
+                            editor?: string;
+                            createdAt?: string;
+                            updatedAt?: string;
+                        };
+                        message?: string;
+                        total?: number;
+                    };
+                };
             };
         };
     };
@@ -11064,9 +11207,9 @@ export interface operations {
                  *     }
                  */
                 "application/json": {
-                    channel?: string;
+                    channel: string;
                     /** @description The integer identifier of your target segment, which is either all or a subset of your target channel. */
-                    segment?: number;
+                    segment: number;
                     subject?: string;
                     /** @description (optional) Override the template's subtitle (email preview text) for this send only. Max 191 chars. Omit or send null to keep the template's existing subtitle. */
                     subtitle?: string;
@@ -11083,12 +11226,32 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful response */
+            /** @description The new edition is scheduled to send */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    /**
+                     * @example {
+                     *       "items": {
+                     *         "uniqueId": "04c87gaemo",
+                     *         "publicationDate": "2026-05-06 12:29:10"
+                     *       },
+                     *       "message": "Your letter will be sent in 5 minutes.",
+                     *       "total": 0
+                     *     }
+                     */
+                    "application/json": {
+                        items?: {
+                            /** @description The new edition created from the template. */
+                            uniqueId?: string;
+                            publicationDate?: string;
+                        };
+                        message?: string;
+                        total?: number;
+                    };
+                };
             };
         };
     };
@@ -11147,6 +11310,91 @@ export interface operations {
                         total?: number;
                     };
                 };
+            };
+        };
+    };
+    scheduleALetter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The letter's unique identifier — an alphanumeric string around ten characters, e.g. `ludctamgd6`. */
+                letterUuid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "channel": "an-example-channel",
+                 *       "segment": 0,
+                 *       "date": "2026-11-20T06:00:00"
+                 *     }
+                 */
+                "application/json": {
+                    /** @description The slug of the channel the letter belongs to. */
+                    channel: string;
+                    /** @description The integer identifier of your target segment, which is either all or a subset of your target channel. */
+                    segment: number;
+                    /** @description (optional) When to send, as `YYYY-MM-DDTHH:MM:SS` in the newsletter's timezone. Leave it out to send as soon as possible. */
+                    date?: string;
+                    /** @description (optional) Override the letter's subject line for this send. */
+                    subject?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The letter is scheduled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": {
+                     *         "uniqueId": "ludctamgd6",
+                     *         "publicationDate": "2026-11-20 06:00:00"
+                     *       },
+                     *       "message": "Your letter will be sent at 2026-11-20 06:00:00.",
+                     *       "total": 0
+                     *     }
+                     */
+                    "application/json": {
+                        items?: {
+                            /** @description The scheduled letter. For an active template, this is the new edition, not the template. */
+                            uniqueId?: string;
+                            /** @description When the letter will be sent, in the newsletter's timezone. */
+                            publicationDate?: string;
+                            /** @description Present only when the letter you scheduled was an active template. The template's identifier; `uniqueId` is then the new edition copied from it. */
+                            template?: string;
+                        };
+                        message?: string;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description The request is invalid, for example `date` is in the past or not in `YYYY-MM-DDTHH:MM:SS` form, the letter belongs to a different channel, or it has already been sent. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The key can't schedule letters for this channel. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Scheduling through the v3 API isn't switched on for your account, or the letter wasn't found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -13372,7 +13620,11 @@ export interface operations {
                      *           "isActive": true,
                      *           "isInactive": false,
                      *           "isEvergreen": false,
-                     *           "position": "A",
+                     *           "position": 1,
+                     *           "zone": "A",
+                     *           "type": 1,
+                     *           "autoInject": false,
+                     *           "autoInjectPosition": 0,
                      *           "promotionCampaignUid": "a1b2c3d4e5",
                      *           "image": "https://cdn.example.com/summer-sale.png",
                      *           "imageWidth": 600,
@@ -13399,7 +13651,11 @@ export interface operations {
                             isActive?: boolean;
                             isInactive?: boolean;
                             isEvergreen?: boolean;
-                            position?: string;
+                            position?: number;
+                            zone?: string | null;
+                            type?: number | null;
+                            autoInject?: boolean;
+                            autoInjectPosition?: number;
                             promotionCampaignUid?: string;
                             image?: string;
                             imageWidth?: number;
@@ -13565,7 +13821,7 @@ export interface operations {
                      *         "The campaign title field is required.",
                      *         "The zone field is required."
                      *       ],
-                     *       "message": "Invalid request data",
+                     *       "message": "Looks like the input data doesn't meet our requirements.",
                      *       "total": 0
                      *     }
                      */
@@ -14109,7 +14365,11 @@ export interface operations {
                      *           "isActive": true,
                      *           "isInactive": false,
                      *           "isEvergreen": false,
-                     *           "position": "A",
+                     *           "position": 1,
+                     *           "zone": "A",
+                     *           "type": 1,
+                     *           "autoInject": false,
+                     *           "autoInjectPosition": 0,
                      *           "promotionCampaignUid": "a1b2c3d4e5",
                      *           "image": "https://cdn.example.com/summer-sale.png",
                      *           "imageWidth": 600,
@@ -14136,7 +14396,11 @@ export interface operations {
                             isActive?: boolean;
                             isInactive?: boolean;
                             isEvergreen?: boolean;
-                            position?: string;
+                            position?: number;
+                            zone?: string | null;
+                            type?: number | null;
+                            autoInject?: boolean;
+                            autoInjectPosition?: number;
                             promotionCampaignUid?: string;
                             image?: string;
                             imageWidth?: number;
@@ -17758,6 +18022,26 @@ export interface operations {
             };
         };
         responses: {
+            /** @description 200 - The automation is already active, so nothing changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": null,
+                     *       "message": "This automation is already active, so there was nothing to reactivate.",
+                     *       "total": 0
+                     *     }
+                     */
+                    "application/json": {
+                        items?: string | null;
+                        message?: string;
+                        total?: number;
+                    };
+                };
+            };
             /** @description 202 - Reactivated and restarted */
             202: {
                 headers: {
@@ -17767,7 +18051,7 @@ export interface operations {
                     /**
                      * @example {
                      *       "items": null,
-                     *       "message": "Automation reactivated and restarted successfully",
+                     *       "message": "Automation reactivated. It will resume on its normal schedule -- no newsletter was sent just now.",
                      *       "total": 0
                      *     }
                      */
@@ -17775,6 +18059,22 @@ export interface operations {
                         items?: string | null;
                         message?: string;
                         total?: number;
+                    };
+                };
+            };
+            /** @description 422 - The automation stopped for a reason reactivation can't clear. The message names what to fix first. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "message": "This automation needs a newsletter template selected before it can be reactivated."
+                     *     }
+                     */
+                    "application/json": {
+                        message?: string;
                     };
                 };
             };
@@ -17786,7 +18086,7 @@ export interface operations {
                 /** @description The internal numeric id of the channel the notification is scoped to. */
                 channelId: number;
                 /** @description The notification event, e.g. `automation_deactivated` or `automation_template_reactivated`. */
-                eventSlug: string;
+                eventSlug: "automation_deactivated" | "automation_template_reactivated" | "import_success_failure" | "export_success_failure" | "email_sent" | "review_requested" | "ai_text_failed" | "new_comments" | "duplicate_email_detected" | "rss_feed_failure" | "system_failure" | "webhook_failure" | "goal_reached" | "analyze_agent_finished" | "newsletter_not_sent" | "sending_domain_warmup" | "standing_task_finished";
             };
             header?: never;
             path?: never;
@@ -17835,8 +18135,11 @@ export interface operations {
                 "multipart/form-data": {
                     /** @description The internal numeric id of the channel the notification is scoped to. */
                     channelId: number;
-                    /** @description The notification event, e.g. `automation_deactivated` or `automation_template_reactivated`. */
-                    eventSlug: string;
+                    /**
+                     * @description The notification event, e.g. `automation_deactivated` or `automation_template_reactivated`.
+                     * @enum {string}
+                     */
+                    eventSlug: "automation_deactivated" | "automation_template_reactivated" | "import_success_failure" | "export_success_failure" | "email_sent" | "review_requested" | "ai_text_failed" | "new_comments" | "duplicate_email_detected" | "rss_feed_failure" | "system_failure" | "webhook_failure" | "goal_reached" | "analyze_agent_finished" | "newsletter_not_sent" | "sending_domain_warmup" | "standing_task_finished";
                     /** @description Whether the user should receive this notification by email. */
                     enabled: boolean;
                 };
@@ -17921,6 +18224,20 @@ export interface operations {
                     };
                 };
             };
+            /** @description The request body is missing a required field or a value is invalid — for example, no `tags`, more than 20 tags, or a subject longer than 191 characters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transactional email is not enabled for your account, or `channel` doesn't match a channel. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     sendATransactionalEmail: {
@@ -17996,6 +18313,27 @@ export interface operations {
                     };
                 };
             };
+            /** @description The request body is missing a required field or a value is invalid — for example, a missing or invalid `to` address, no `tags`, or a subject longer than 191 characters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transactional email is not enabled for your account, or `channel` doesn't match a channel. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Your company has sent more than 120 transactional emails this minute. Wait for the next minute and send again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getTransactionalTagMetrics: {
@@ -18049,13 +18387,34 @@ export interface operations {
                             bounceRate?: number;
                             spamRate?: number;
                             lastSentAt?: string;
-                            /** @description How many sends under this tag SparkPost refused in the window. A count, not a rate. Present only on accounts where send status is enabled; absent otherwise. */
+                            /** @description How many sends under this tag SparkPost refused in the window. A count, not a rate. Always present; `0` when none were refused. */
                             refused?: number;
                         }[];
                         message?: string;
                         total?: number;
                     };
                 };
+            };
+            /** @description `from` or `to` is not a valid date, or `channels[]` is not a list. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transactional email is not enabled for your account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The window is longer than 90 days, or `from` is after `to`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -18113,7 +18472,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No send with this id in your company, the send was made before send status was enabled, or send status or transactional email is not enabled for your account. */
+            /** @description No send with this id in your company; the id belongs to a draft that was never sent; Letterhead has no recorded outcome for the send (for example, one still unrecorded a day after it was made); or transactional email is not enabled for your account. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -18189,7 +18548,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Send status is not enabled for your account, or transactional email is not enabled for your tenant. An unknown tag, or one with no sends in the window, returns `200` with an empty `items` list. */
+            /** @description Transactional email is not enabled for your account. An unknown tag, or one with no sends in the window, returns `200` with an empty `items` list. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -18364,55 +18723,6 @@ export interface operations {
             };
         };
     };
-    createAVirtualCompanyAdmin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                /**
-                 * @example {
-                 *       "companyName": "Amazing Example",
-                 *       "orgSlug": "amazing-example",
-                 *       "email": "person@amazingexample.com"
-                 *     }
-                 */
-                "application/json": {
-                    /** @description Name of the company to create or reuse. */
-                    companyName: string;
-                    /** @description Slug of the brand/organization the company is created under. */
-                    orgSlug: string;
-                    /** @description Email address to grant company-administrator access to. */
-                    email: string;
-                };
-            };
-        };
-        responses: {
-            /** @description 200 OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /**
-                     * @example {
-                     *       "items": [],
-                     *       "message": "person@amazingexample.com is added to Amazing Example as a company admin",
-                     *       "total": 0
-                     *     }
-                     */
-                    "application/json": {
-                        items?: unknown[];
-                        message?: string;
-                        total?: number;
-                    };
-                };
-            };
-        };
-    };
     inviteACompanyTeamMember: {
         parameters: {
             query?: never;
@@ -18441,6 +18751,8 @@ export interface operations {
                     /** @description Channel slugs this member has access to. */
                     channels: string[];
                     accountAdminAccess: boolean;
+                    /** @description Whether this member holds billing access. Only account admins can hold it, so with `accountAdminAccess` set to `false` the member has no billing access, whatever you send here. Leave it out to keep their billing access as it is. It applies only where your billing is managed in Letterhead, and is ignored elsewhere. A company API key can't change who holds billing access, so a request made with one that would change it is refused, including one that turns off account-admin access for someone who holds it. */
+                    billingAccess?: boolean;
                     /** @description Whether the grant expires automatically. */
                     temporary?: boolean;
                     /** @description Days until a temporary grant expires (1-365). */
@@ -18498,6 +18810,8 @@ export interface operations {
                     /** @description Channel slugs this member has access to. */
                     channels: string[];
                     accountAdminAccess: boolean;
+                    /** @description Whether this member holds billing access. Only account admins can hold it, so with `accountAdminAccess` set to `false` the member has no billing access, whatever you send here. Leave it out to keep their billing access as it is. It applies only where your billing is managed in Letterhead, and is ignored elsewhere. A company API key can't change who holds billing access, so a request made with one that would change it is refused, including one that turns off account-admin access for someone who holds it. */
+                    billingAccess?: boolean;
                 };
             };
         };
@@ -18560,7 +18874,12 @@ export interface operations {
     };
     listAllAgents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of agents to return, from 1 to 100. Defaults to 10. */
+                limit?: number;
+                /** @description Page number, starting at 1. Defaults to 1. */
+                page?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18582,9 +18901,9 @@ export interface operations {
                      *           "type": 0,
                      *           "guidelines": "> Check the draft against our house style guide.\n> - Use the serial comma.\n> - Spell out numbers under 10; use numerals for 10 and above.\n> - Em dashes take no surrounding spaces.\n>\n> Flag every violation with the specific line it appears on.",
                      *           "status": 1,
-                     *           "runMode": "manual",
+                     *           "runMode": 0,
                      *           "frequency": null,
-                     *           "validationCode": null,
+                     *           "validationCode": 200,
                      *           "lastRunAt": "2026-06-18T14:22:09+00:00",
                      *           "channels": [
                      *             "the-daily",
@@ -18599,9 +18918,9 @@ export interface operations {
                      *           "type": 0,
                      *           "guidelines": "> Review the subject line for clarity and length.\n> - Keep it under 60 characters.\n> - Avoid all caps and exclamation marks.",
                      *           "status": 1,
-                     *           "runMode": "manual",
+                     *           "runMode": 0,
                      *           "frequency": null,
-                     *           "validationCode": null,
+                     *           "validationCode": 200,
                      *           "lastRunAt": null,
                      *           "channels": [
                      *             "the-daily"
@@ -18621,9 +18940,15 @@ export interface operations {
                             type?: number;
                             guidelines?: string;
                             status?: number;
-                            runMode?: string;
-                            frequency?: string | null;
-                            validationCode?: string | null;
+                            /**
+                             * @description How the agent runs: 0 manual, 1 automatic, 2 on a schedule.
+                             * @enum {integer}
+                             */
+                            runMode?: 0 | 1 | 2;
+                            /** @description The run schedule, or null when the agent has none. Includes mode, time, emailNotifications, and either daysOfWeek or dayOfMonth. */
+                            frequency?: Record<string, never> | null;
+                            /** @description Validation status code for the agent. Defaults to 200. */
+                            validationCode?: number;
                             lastRunAt?: string | null;
                             channels?: string[];
                             createdAt?: string;
@@ -18645,9 +18970,25 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "multipart/form-data": {
-                    /** @example 0 */
-                    type?: string;
+                "application/json": {
+                    /**
+                     * @description Required. 0 for a Preflight agent, 2 for an Analyze agent. Analyze agents return a 403 when your company does not have Analyze agents turned on.
+                     * @example 0
+                     * @enum {integer}
+                     */
+                    type?: 0 | 2;
+                    /** @description Up to 255 characters. */
+                    name?: string;
+                    /** @description Instructions for the agent, up to 1,500 characters. */
+                    guidelines?: string;
+                    channels?: string[];
+                    /**
+                     * @description 0 manual, 1 automatic, 2 on a schedule. Preflight agents can use 0 or 1. Analyze agents need 2 before they can be activated.
+                     * @enum {integer}
+                     */
+                    runMode?: 0 | 1 | 2;
+                    /** @description Not allowed for Preflight agents. Analyze agents need one before they can be activated. mode (0 or 1), daysOfWeek (values 0 to 6), dayOfMonth (1 to 28), time as H:i, and emailNotifications (up to 5). */
+                    frequency?: Record<string, never>;
                 };
             };
         };
@@ -18665,10 +19006,10 @@ export interface operations {
                      *         "name": "House style checker",
                      *         "type": 0,
                      *         "guidelines": "> Check the draft against our house style guide.\n> - Use the serial comma.\n> - Spell out numbers under 10; use numerals for 10 and above.\n> - Em dashes take no surrounding spaces.\n>\n> Flag every violation with the specific line it appears on.",
-                     *         "status": 1,
-                     *         "runMode": "manual",
+                     *         "status": 0,
+                     *         "runMode": 0,
                      *         "frequency": null,
-                     *         "validationCode": null,
+                     *         "validationCode": 200,
                      *         "lastRunAt": null,
                      *         "channels": [
                      *           "the-daily"
@@ -18687,9 +19028,15 @@ export interface operations {
                             type?: number;
                             guidelines?: string;
                             status?: number;
-                            runMode?: string;
-                            frequency?: string | null;
-                            validationCode?: string | null;
+                            /**
+                             * @description How the agent runs: 0 manual, 1 automatic, 2 on a schedule.
+                             * @enum {integer}
+                             */
+                            runMode?: 0 | 1 | 2;
+                            /** @description The run schedule, or null when the agent has none. Includes mode, time, emailNotifications, and either daysOfWeek or dayOfMonth. */
+                            frequency?: Record<string, never> | null;
+                            /** @description Validation status code for the agent. Defaults to 200. */
+                            validationCode?: number;
                             lastRunAt?: string | null;
                             channels?: string[];
                             createdAt?: string;
@@ -18728,9 +19075,9 @@ export interface operations {
                      *         "type": 0,
                      *         "guidelines": "> Check the draft against our house style guide.\n> - Use the serial comma.\n> - Spell out numbers under 10; use numerals for 10 and above.\n> - Em dashes take no surrounding spaces.\n>\n> Flag every violation with the specific line it appears on.",
                      *         "status": 1,
-                     *         "runMode": "manual",
+                     *         "runMode": 0,
                      *         "frequency": null,
-                     *         "validationCode": null,
+                     *         "validationCode": 200,
                      *         "lastRunAt": "2026-06-18T14:22:09+00:00",
                      *         "channels": [
                      *           "the-daily",
@@ -18750,9 +19097,15 @@ export interface operations {
                             type?: number;
                             guidelines?: string;
                             status?: number;
-                            runMode?: string;
-                            frequency?: string | null;
-                            validationCode?: string | null;
+                            /**
+                             * @description How the agent runs: 0 manual, 1 automatic, 2 on a schedule.
+                             * @enum {integer}
+                             */
+                            runMode?: 0 | 1 | 2;
+                            /** @description The run schedule, or null when the agent has none. Includes mode, time, emailNotifications, and either daysOfWeek or dayOfMonth. */
+                            frequency?: Record<string, never> | null;
+                            /** @description Validation status code for the agent. Defaults to 200. */
+                            validationCode?: number;
                             lastRunAt?: string | null;
                             channels?: string[];
                             createdAt?: string;
@@ -18790,7 +19143,13 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     guidelines?: string;
-                    runMode?: number;
+                    /**
+                     * @description 0 manual, 1 automatic, 2 on a schedule. Preflight agents can use 0 or 1. Analyze agents need 2 before they can be activated.
+                     * @enum {integer}
+                     */
+                    runMode?: 0 | 1 | 2;
+                    /** @description Not allowed for Preflight agents. Analyze agents need one before they can be activated. mode (0 or 1), daysOfWeek (values 0 to 6), dayOfMonth (1 to 28), time as H:i, and emailNotifications (up to 5). */
+                    frequency?: Record<string, never>;
                     channels?: string[];
                 };
             };
@@ -18848,8 +19207,23 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 202 Accepted */
+            /** @description 202 Accepted. Returns a JSON envelope with an empty items array, a message, and total 0. */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: unknown[];
+                        /** @example Your agent has been activated */
+                        message?: string;
+                        /** @example 0 */
+                        total?: number;
+                    };
+                };
+            };
+            /** @description 422 Unprocessable Entity. An Analyze agent needs a frequency and run mode 2 before it can be activated ("Analyze agents must have a frequency." or "Analyze agents must use scheduled run mode."). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18874,12 +19248,20 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 202 Accepted */
+            /** @description 202 Accepted. Returns a JSON envelope with an empty items array, a message, and total 0. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        items?: unknown[];
+                        /** @example Your agent has been deactivated */
+                        message?: string;
+                        /** @example 0 */
+                        total?: number;
+                    };
+                };
             };
         };
     };
@@ -18900,7 +19282,7 @@ export interface operations {
                 dateFrom?: string;
                 /** @description Only runs on or before this date, as `YYYY-MM-DD`. */
                 dateTo?: string;
-                /** @description Free-text search over run content. */
+                /** @description Free-text search over agent name and letter title. */
                 queryParams?: string;
             };
             header?: never;

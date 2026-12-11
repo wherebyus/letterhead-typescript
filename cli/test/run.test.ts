@@ -118,7 +118,6 @@ describe('letterhead CLI', () => {
 
   it('exits 2 on usage mistakes without calling the API', async () => {
     const cases = [
-      ['contacts', 'upsert'],
       ['contacts', 'list-tags', '--limit', 'many'],
       ['contacts', 'list-tags', '--colour', 'red'],
       ['contacts', 'no-such-command'],
