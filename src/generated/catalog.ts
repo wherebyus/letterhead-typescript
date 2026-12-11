@@ -39,7 +39,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "POST",
     "path": "/api/v3/contacts",
     "summary": "Create or update a contact",
-    "description": "Creates a company-level contact, or updates the existing contact if one with the same email already exists (an upsert).\n\n- If no contact with the given `email` exists, a new contact is created and the response is `201 Created`.\n- If a contact with that `email` already exists, its profile is updated with the fields in the request body and the response is `200 OK`.\n- If a `channel` is supplied (see below), an already-existing contact's profile is **not** overwritten — the contact is simply subscribed to that channel.\n\n## Custom fields\n\nPass a `customFields` object to set values on the contact's custom fields. Each key is the name of a custom field you've defined for your company, and the value is coerced to that field's configured type (text, number, boolean, or date).\n\n```json\n{\n  \"email\": \"person@example.org\",\n  \"customFields\": {\n    \"favoriteColor\": \"blue\",\n    \"lifetimeValue\": 250\n  }\n}\n```\n\nNotes:\n\n- Each key must match a custom field that already exists for your company. Unknown field names are rejected.\n- Keys beginning with `__lh.` are reserved for Letterhead's system-managed fields and cannot be set.\n- `customFields` is optional. Omit it to create a contact without setting any custom field values.\n\n## Channel subscription\n\nProvide a `channel` (a channel slug) to subscribe the contact to that channel at creation time. If a company-level contact with the same email already exists, its existing profile is left untouched and the contact is simply subscribed to the channel. Omit `channel` to create the contact at the company level only.\n\n## Source\n\nThe optional `source` records where the contact came from — for example, the name of the integration that created it. It is set once on the contact and is not overwritten by later updates. A create without a `source` is recorded as a hand-entered `manual` contact.",
+    "description": "Creates a company-level contact, or updates the existing contact if one with the same email already exists (an upsert).\n\n- If no contact with the given `email` exists, a new contact is created and the response is `201 Created`.\n- If a contact with that `email` already exists, its profile is updated with the fields in the request body and the response is `200 OK`.\n- If a `channel` is supplied (see below), an already-existing contact's profile is **not** overwritten — the contact is simply subscribed to that channel.\n\n## Custom fields\n\nPass a `customFields` object to set values on the contact's custom fields. Each key is the name of a custom field you've defined for your company, and the value is coerced to that field's configured type (text, number, boolean, or date).\n\n```json\n{\n  \"email\": \"person@example.org\",\n  \"customFields\": {\n    \"favoriteColor\": \"blue\",\n    \"lifetimeValue\": 250\n  }\n}\n```\n\nNotes:\n\n- Each key must match a custom field that already exists for your company. Unknown field names are rejected.\n- Keys beginning with `__lh.` are reserved for Letterhead's system-managed fields and cannot be set.\n- `customFields` is optional. Omit it to create a contact without setting any custom field values.\n\n## Channel subscription\n\nProvide a `channel` (a channel slug) to subscribe the contact to that channel at creation time. If a company-level contact with the same email already exists, its existing profile is left untouched and the contact is simply subscribed to the channel. Omit `channel` to create the contact at the company level only.\n\nWith a `channel`, you can also send `status` to choose the subscription's status: `1` (Subscribed), `2` (Unsubscribed) or `3` (Cleaned). Without it, the contact is subscribed. `status` is ignored when no `channel` is sent.\n\n## Source\n\nThe optional `source` records where the contact came from — for example, the name of the integration that created it. It is set once on the contact and is not overwritten by later updates. A create without a `source` is recorded as a hand-entered `manual` contact.\n\n## Contacts without an email address (early access)\n\nThis is in early access: it is rolling out gradually and may not be available on your account yet. Where it isn't, a request with `endpoints` and no `email` is refused with `422` (\"An email address is required to create a contact.\").\n\nInstead of `email`, send `endpoints` with exactly one entry: the phone number the contact is reached at. The contact is created with that number and identified by it from then on. Use the `contactKey` in the response to address it on the `/api/v3/contacts/keyed/{contactKey}` routes, since it has no email address to put in a path.\n\n```json\n{\n  \"api\": true,\n  \"endpoints\": [{ \"medium\": \"sms\", \"address\": \"+14155550171\" }],\n  \"firstName\": \"Pat\"\n}\n```\n\n- `medium` is `sms`, or `whatsapp` where WhatsApp is enabled for your account. Any other value is refused.\n- `address` must start with `+` and the country code. Spaces, dots, hyphens and brackets are allowed, and the number is stored in E.164 form. A value that isn't a valid phone number is refused.\n- Send `email` or `endpoints`, not both. A request carrying both is refused with `422`. For someone you have both for, create the contact with `email` and add the phone number afterwards.\n- More than one entry in `endpoints` is refused with `422`.\n- If one of your contacts already holds that number, that contact is returned with `200 OK` and the request's other fields are **not** applied to it. Otherwise the contact is created and the response is `201 Created`.\n- When two requests for the same number arrive at once, one of them can get `409 Conflict` (\"This address was just registered. Please try again.\"). Retry it: the retry returns the new contact with `200 OK`.\n- `firstName`, `lastName`, `tags`, `customFields` and `source` apply as they do with `email`.\n- With a `channel`, the contact is subscribed to that channel, with `status` if you send one. If the number already belongs to a contact who has no email address, that contact is subscribed and returned with `200 OK`, unchanged otherwise. If the number belongs to a contact who has an email address, the request is refused with `422` (`reason`: `endpointHeldByContactWithEmail`) and nothing changes: add that person by their email address instead.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -48,9 +48,9 @@ export const commandCatalog: CommandEntry[] = [
         "name": "email",
         "flag": "email",
         "in": "body",
-        "required": true,
+        "required": false,
         "type": "string",
-        "description": "The contact's email address. Identifies the contact for the upsert."
+        "description": "The contact's email address, matched on for the upsert. Required unless `endpoints` is sent (early access); send one or the other, not both."
       },
       {
         "name": "firstName",
@@ -84,6 +84,22 @@ export const commandCatalog: CommandEntry[] = [
         "required": false,
         "type": "string",
         "description": "Origin label for where the contact came from. Recorded once and never overwritten. Defaults to `manual` when omitted. See below."
+      },
+      {
+        "name": "channel",
+        "flag": "channel",
+        "in": "body",
+        "required": false,
+        "type": "string",
+        "description": "A channel slug. Subscribes the contact to that channel. See *Channel subscription* above."
+      },
+      {
+        "name": "status",
+        "flag": "status",
+        "in": "body",
+        "required": false,
+        "type": "integer",
+        "description": "The status of that channel subscription, read only when `channel` is sent. `1` (Subscribed), `2` (Unsubscribed) or `3` (Cleaned); defaults to `1`."
       }
     ]
   },
@@ -164,7 +180,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "POST",
     "path": "/api/v3/contacts/search",
     "summary": "Search contacts",
-    "description": "Searches your company-level contacts by keyword, tag, or subscription filters.\n\n**Request body**\n\n- `query` — free-text search against the contact's identifying fields.\n- `tags` — restrict to contacts carrying any of these tags.\n- `channel` — a channel slug, or `channelId` (numeric, legacy) — restrict to contacts subscribed on that channel. When both are supplied, `channel` takes precedence.\n- `status` — restrict to subscriptions with this status. Requires `channelId` (or `channel`) to be meaningful.\n- `searchAfter` — the cursor from a previous response's `searchAfter`, to fetch the next page.\n- `pageSize` — results per page (1-100, default 25).",
+    "description": "Searches your company-level contacts by keyword, tag, or subscription filters.\n\n**Request body**\n\n- `query` — free-text search against the contact's identifying fields.\n- `tags` — restrict to contacts carrying any of these tags.\n- `channel` — a channel slug, or `channelId` (numeric, legacy) — restrict to contacts subscribed on that channel. When both are supplied, `channel` takes precedence.\n- `status` — restrict to subscriptions with this status. `status` must be sent together with the numeric `channelId`: a request with `status` and only `channel` is refused with `400`. When you send `channel` as well, `channel` still decides which channel is searched.\n- `searchAfter` — the cursor from a previous response's `searchAfter`, to fetch the next page.\n- `pageSize` — results per page (1-100, default 25).",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -200,7 +216,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "body",
         "required": false,
         "type": "integer",
-        "description": "A channel's numeric id (legacy alternative to `channel`)."
+        "description": "A channel's numeric id (legacy alternative to `channel`). Required whenever `status` is sent."
       },
       {
         "name": "status",
@@ -208,7 +224,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "body",
         "required": false,
         "type": "integer",
-        "description": ""
+        "description": "Restrict to subscriptions with this status. Requires `channelId`; `channel` alone is refused."
       },
       {
         "name": "searchAfter",
@@ -364,7 +380,7 @@ export const commandCatalog: CommandEntry[] = [
         "required": false,
         "type": "array",
         "itemType": "string",
-        "description": "Optional explicit contact-key allow-list — the email-less counterpart to `emails`, so an endpoint-anchored (phone-only) contact can be in a hand-picked selection. Each entry is the contact's opaque 64-character hex key. Up to 10,000 entries."
+        "description": "Optional explicit contact-key allow-list — the email-less counterpart to `emails`, so an endpoint-anchored (phone-only) contact can be in a hand-picked selection. Each entry is the contact's opaque 64-character hex key. Up to 10,000 entries. Phone-only contacts are in early access and may not be available on your account yet."
       },
       {
         "name": "hasEmail",
@@ -372,7 +388,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "body",
         "required": false,
         "type": "boolean",
-        "description": "Restrict to contacts that do (`true`) or don't (`false`) have an email address. `hasEmail=false` is the email-less (endpoint-anchored) cohort — for example a phone-only contact. Omit for no constraint."
+        "description": "Restrict to contacts that do (`true`) or don't (`false`) have an email address. `hasEmail=false` is the email-less (endpoint-anchored) cohort — for example a phone-only contact (early access). Omit for no constraint."
       },
       {
         "name": "hasPhone",
@@ -380,7 +396,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "body",
         "required": false,
         "type": "boolean",
-        "description": "Restrict to contacts that do (`true`) or don't (`false`) have an active messaging endpoint (for example a verified phone number). `hasPhone=true` combined with `hasEmail=false` is the SMS-only cohort. Omit for no constraint."
+        "description": "Restrict to contacts that do (`true`) or don't (`false`) have an active messaging endpoint (for example a verified phone number). `hasPhone=true` combined with `hasEmail=false` is the SMS-only cohort (early access). Omit for no constraint."
       }
     ]
   },
@@ -468,12 +484,52 @@ export const commandCatalog: CommandEntry[] = [
   {
     "group": "contacts",
     "sdkGroup": "contacts",
+    "command": "start-an-engagement-events-export",
+    "operationId": "startAnEngagementEventsExport",
+    "method": "POST",
+    "path": "/api/v3/contacts/export/events",
+    "summary": "Start an engagement events export",
+    "description": "Starts a CSV export of every engagement event your newsletters recorded over a date window, built in the background. Use it to pull your audience's engagement history in one file instead of calling for each contact. The request returns straight away with an `exportId`; poll **Get a contacts export** with it until the status is `ready`, then download the file from the `downloadUrl` it returns. Each download link works for 7 days.\n\nThe window runs from `from` to `to`, both days included, and can be up to 366 days long. Dates are read in UTC. For a longer history, start one export per window.\n\nThe file has one row per event, with these columns:\n\n- **Email** — the contact the event belongs to.\n- **Event** — `sent`, `opened`, `clicked`, `bounced`, or `unsubscribed`.\n- **Time (UTC)** — when the event happened.\n- **Newsletter** — the subject line of the newsletter the event came from.\n- **Newsletter ID** — that newsletter's identifier.\n- **Link** — for a click, the link that was clicked.\n- **Prefetched** and **Proxied** — on an open or click, `yes` or `no` for whether it was prefetched or came through a privacy proxy, as reported by the sending service; blank where the event doesn't say. Use them to judge which engagement may not be a person reading.\n\nA long window or a large audience takes longer to build, so poll every minute or so rather than continuously.\n\nThis is a company-level (v3) request. Authenticate with a company API key as a Bearer token.",
+    "takesBody": true,
+    "bodyRequired": true,
+    "multipart": false,
+    "flags": [
+      {
+        "name": "from",
+        "flag": "from",
+        "in": "body",
+        "required": true,
+        "type": "string",
+        "description": "The first day of the window (`YYYY-MM-DD`), included."
+      },
+      {
+        "name": "to",
+        "flag": "to",
+        "in": "body",
+        "required": true,
+        "type": "string",
+        "description": "The last day of the window (`YYYY-MM-DD`), included. Must be on or after `from`, and no more than 366 days after it counting both days."
+      },
+      {
+        "name": "eventTypes",
+        "flag": "event-types",
+        "in": "body",
+        "required": true,
+        "type": "array",
+        "itemType": "string",
+        "description": "The kinds of event to include. At least one."
+      }
+    ]
+  },
+  {
+    "group": "contacts",
+    "sdkGroup": "contacts",
     "command": "get-a-contacts-export",
     "operationId": "getAContactsExport",
     "method": "GET",
     "path": "/api/v3/contacts/exports/{exportId}",
     "summary": "Get a contacts export",
-    "description": "Returns where an export started with **Start a contacts export** stands, and its download link once it's ready.\n\n`status` is one of:\n\n- `processing` — still being built. Ask again in a minute or so.\n- `ready` — done. Download the CSV from `downloadUrl` before `expiresAt`, 7 days after it was built.\n- `empty` — your filters matched no contacts, so there's no file.\n- `failed` — the export couldn't be completed. Start a new one; if it fails again, contact support.\n\nAn export can be looked up for 7 days after it starts. After that, or for an `exportId` that isn't yours, this returns 404.\n\nThis is a company-level (v3) read. Authenticate with a company API key as a Bearer token.",
+    "description": "Returns where an export started with **Start a contacts export** or **Start an engagement events export** stands, and its download link once it's ready.\n\n`status` is one of:\n\n- `processing` — still being built. Ask again in a minute or so.\n- `ready` — done. Download the CSV from `downloadUrl` before `expiresAt`, 7 days after it was built.\n- `empty` — your filters matched no contacts, so there's no file.\n- `failed` — the export couldn't be completed. Start a new one; if it fails again, contact support.\n\nAn export can be looked up for 7 days after it starts. After that, or for an `exportId` that isn't yours, this returns 404.\n\nThis is a company-level (v3) read. Authenticate with a company API key as a Bearer token.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -484,7 +540,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "path",
         "required": true,
         "type": "string",
-        "description": "The `exportId` returned by **Start a contacts export**."
+        "description": "The `exportId` returned by **Start a contacts export** or **Start an engagement events export**."
       }
     ]
   },
@@ -551,7 +607,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "POST",
     "path": "/api/v3/contacts/tags",
     "summary": "Create a tag",
-    "description": "Creates a new tag for your company audience, with an optional display color. Once created, apply the tag to contacts with **Update a contact**, **Apply tags to matching**, or **Apply a tag to matching contacts**.\n\nThis is a company-level (v3) write. Authenticate with a company API key as a Bearer token.",
+    "description": "Creates a new tag for your company audience, with a display color. Both `name` and `color` are required. Once created, apply the tag to contacts with **Update a contact**, **Apply tags to matching**, or **Apply a tag to matching contacts**.\n\nThis is a company-level (v3) write. Authenticate with a company API key as a Bearer token.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -570,7 +626,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "body",
         "required": true,
         "type": "string",
-        "description": "A hex color, e.g. `#4287f5`."
+        "description": "Required. A 6-digit hex color, such as `#4287f5`."
       }
     ]
   },
@@ -924,7 +980,7 @@ export const commandCatalog: CommandEntry[] = [
         "required": false,
         "type": "array",
         "itemType": "string",
-        "description": "Optional contact-key allow-list — the email-less counterpart to `emails`, for the same \"selected rows\" path, carrying opaque 64-character hex contact keys so an endpoint-anchored (phone-only) contact can be in a hand-picked selection. Unions with `emails`."
+        "description": "Optional contact-key allow-list — the email-less counterpart to `emails`, for the same \"selected rows\" path, carrying opaque 64-character hex contact keys so an endpoint-anchored (phone-only) contact can be in a hand-picked selection. Unions with `emails`. Phone-only contacts are in early access and may not be available on your account yet."
       },
       {
         "name": "hasEmail",
@@ -940,7 +996,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "body",
         "required": false,
         "type": "boolean",
-        "description": "Restrict the match to contacts that do (`true`) or don't (`false`) have an active messaging endpoint. `hasPhone=true` combined with `hasEmail=false` is the SMS-only cohort. Omit for no constraint."
+        "description": "Restrict the match to contacts that do (`true`) or don't (`false`) have an active messaging endpoint. `hasPhone=true` combined with `hasEmail=false` is the SMS-only cohort (early access). Omit for no constraint."
       }
     ]
   },
@@ -983,7 +1039,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "PUT",
     "path": "/api/v3/contacts/{email}",
     "summary": "Update a contact",
-    "description": "Updates an existing company-level contact's profile. The contact is identified by the `{email}` in the URL, so `email` is not part of the request body.\n\nIf you don't yet know whether the contact exists, use **Create or update a contact** (`POST /api/v3/contacts`) instead — that endpoint upserts. This endpoint targets a contact that already exists.\n\n## Custom fields\n\nPass a `customFields` object to set values on the contact's custom fields. Each key is the name of a custom field you've defined for your company, and the value is coerced to that field's configured type (text, number, boolean, or date).\n\n```json\n{\n  \"customFields\": {\n    \"favoriteColor\": \"blue\",\n    \"lifetimeValue\": 250\n  }\n}\n```\n\nNotes:\n\n- Each key must match a custom field that already exists for your company. Unknown field names are rejected.\n- Keys beginning with `__lh.` are reserved for Letterhead's system-managed fields and cannot be set.",
+    "description": "Updates an existing company-level contact's profile. The contact is identified by the `{email}` in the URL, so don't send `email` in the request body: a contact addressed by its email address keeps that address. Where contacts without an email address are enabled for your account (early access), a non-empty `email` sent anyway is refused with `422`, even when it is the contact's own address. Otherwise it is ignored.\n\nIf you don't yet know whether the contact exists, use **Create or update a contact** (`POST /api/v3/contacts`) instead — that endpoint upserts. This endpoint targets a contact that already exists.\n\n## Custom fields\n\nPass a `customFields` object to set values on the contact's custom fields. Each key is the name of a custom field you've defined for your company, and the value is coerced to that field's configured type (text, number, boolean, or date).\n\n```json\n{\n  \"customFields\": {\n    \"favoriteColor\": \"blue\",\n    \"lifetimeValue\": 250\n  }\n}\n```\n\nNotes:\n\n- Each key must match a custom field that already exists for your company. Unknown field names are rejected.\n- Keys beginning with `__lh.` are reserved for Letterhead's system-managed fields and cannot be set.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -1377,9 +1433,9 @@ export const commandCatalog: CommandEntry[] = [
         "name": "status",
         "flag": "status",
         "in": "body",
-        "required": false,
+        "required": true,
         "type": "integer",
-        "description": ""
+        "description": "The new subscription status. See the status table on **Add or update subscriptions in bulk**."
       }
     ]
   },
@@ -1422,7 +1478,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "GET",
     "path": "/api/v3/contacts/keyed/{contactKey}",
     "summary": "Get a contact by contact key",
-    "description": "Same as **Get a contact** (`GET /api/v3/contacts/{email}`), with the contact addressed by its opaque `contactKey` instead of its email address. `contactKey` is the contact's identifier on every v3 response (the `contactKey` field you get back from **Browse contacts** or **Search contacts**) — this is the only way to address a contact that has no email address, such as a phone-only contact.\n\nThis is a company-level (v3) read. Authenticate with a company API key as a Bearer token. Accepts the same optional `channel` query parameter as **Get a contact**, including its `404`/`403` cases.",
+    "description": "Same as **Get a contact** (`GET /api/v3/contacts/{email}`), with the contact addressed by its opaque `contactKey` instead of its email address. `contactKey` is the contact's identifier on every v3 response (the `contactKey` field you get back from **Browse contacts** or **Search contacts**) — this is the only way to address a contact that has no email address, such as a phone-only contact (contacts without an email address are in early access and may not be available on your account yet).\n\nThis is a company-level (v3) read. Authenticate with a company API key as a Bearer token. Accepts the same optional `channel` query parameter as **Get a contact**, including its `404`/`403` cases.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -1453,7 +1509,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "PUT",
     "path": "/api/v3/contacts/keyed/{contactKey}",
     "summary": "Update a contact by contact key",
-    "description": "Same as **Update a contact** (`PUT /api/v3/contacts/{email}`), with the contact addressed by its `contactKey` instead of its email address — the address to use for a contact with no email, such as a phone-only contact.\n\nThis is a company-level (v3) write. Authenticate with a company API key as a Bearer token.",
+    "description": "Same as **Update a contact** (`PUT /api/v3/contacts/{email}`), with the contact addressed by its `contactKey` instead of its email address — the address to use for a contact with no email, such as a phone-only contact. Contacts without an email address are in early access and may not be available on your account yet.\n\nEarly access: on accounts where it is available, sending `email` for a contact created from a phone number (its `anchor` is `endpoint`) gives that person the address. Everything the contact holds is carried onto a new contact keyed on the address, and the response returns it under a new `contactKey`; use that key from then on. A later write to the old key returns `409` with the new key in `data`, and a read of the old key returns the new contact. On accounts where it isn't available, the request is refused with `422` (`reason`: `emailOnPhoneContactUnavailable`) and nothing changes.\n\n- An address another contact already holds is refused with `409`.\n- A contact created with an email address, including one that was given its address this way, keeps it: sending `email` for one is refused with `422`.\n- An empty `email`, or the address the contact already holds, is ignored, and so is any `email` where contacts without an email address aren't enabled for your account.\n- A request that arrives while another change to the company's contacts is running, or while this contact is changing, can be refused with `409`. Nothing is lost; send it again.\n\nThis is a company-level (v3) write. Authenticate with a company API key as a Bearer token.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -1465,6 +1521,14 @@ export const commandCatalog: CommandEntry[] = [
         "required": true,
         "type": "string",
         "description": "The contact's opaque 64-character hex key (from a prior response's `contactKey` field)."
+      },
+      {
+        "name": "email",
+        "flag": "email",
+        "in": "body",
+        "required": false,
+        "type": "string",
+        "description": "Early access. Gives a contact created from a phone number an email address, returning it under a new `contactKey`. See above."
       },
       {
         "name": "firstName",
@@ -1847,9 +1911,9 @@ export const commandCatalog: CommandEntry[] = [
         "name": "status",
         "flag": "status",
         "in": "body",
-        "required": false,
+        "required": true,
         "type": "integer",
-        "description": ""
+        "description": "The new subscription status. See the status table on **Add or update subscriptions in bulk**."
       }
     ]
   },
@@ -1892,7 +1956,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "GET",
     "path": "/api/v3/contacts/engagement-timeline",
     "summary": "Get your whole audience's engagement over time",
-    "description": "Returns your whole company audience's daily unique-engager rates (open / click / click-to-open / bounce) across a date window — the \"Everyone\" default of the engagement-over-time chart. For a single saved segment's series, use **Get a segment's engagement over time**.\n\nThis is a company-level (v3) read. Authenticate with a company API key as a Bearer token.",
+    "description": "Returns your whole company audience's daily unique-engager rates (open / click / click-to-open / bounce) across a date window — the \"Everyone\" default of the engagement-over-time chart. For a single saved segment's series, use **Get a segment's engagement over time**.\n\nThis is a company-level (v3) read. Authenticate with a company API key as a Bearer token.\n\n## The result is prepared in the background\n\nThe timeline is worked out in the background, so the first request for a date window usually answers `202 Accepted` with `status: \"computing\"` and no `points` yet. Repeat the exact same request, with the same query parameters, every few seconds until it answers `200 OK` with `status: \"ready\"` and the daily `points`. Once a window has been worked out, asking for it again returns `200` straight away for a while.\n\n`items` is an object holding `status`, `requestId` (the same for every repeat of the same request) and `points`, not the list of days itself.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -1994,7 +2058,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "GET",
     "path": "/api/v3/contacts/segments/system",
     "summary": "List system segments",
-    "description": "Lists Letterhead's built-in, reserved system segments — Loyalists, New & Engaged, Casual, Fading,\nGhosts, Single Newsletter, Everyone but Ghosts, and (where enabled for your account) Everyone but\nGhosts (60 days) — each with the reserved integer id it sends to. Pass that id as `segment` when\nsending a letter to target one without hard-coding a number copied out of the app.\n\nA separate, read-only listing from **List segments** above: a system segment is never created,\nupdated, or deleted, and this endpoint leaves `GET /api/v3/contacts/segments` unchanged.\n\nThis is a company-level (v3) read. Authenticate with a company API key as a Bearer token.",
+    "description": "Lists Letterhead's nine built-in, reserved system segments — Loyalists, New, Casual, Fading,\nGhosts, Single Newsletter, Everyone but Ghosts, Everyone but Ghosts (60 days), and Disengaged — each\nwith the reserved integer id it sends to. Pass that id as `segment` when\nsending a letter to target one without hard-coding a number copied out of the app.\n\nAll nine are listed on every account, but a letter can be sent to a system segment only on accounts\nthat use company-level audience sending. Disengaged is sent on its own: a send that combines it with\nother segments is refused.\n\nA separate, read-only listing from **List segments** above: a system segment is never created,\nupdated, or deleted, and this endpoint leaves `GET /api/v3/contacts/segments` unchanged.\n\nThis is a company-level (v3) read. Authenticate with a company API key as a Bearer token.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -3105,29 +3169,6 @@ export const commandCatalog: CommandEntry[] = [
   {
     "group": "letters",
     "sdkGroup": "letters",
-    "command": "generate-a-template-from-aurl",
-    "operationId": "generateATemplateFromAURL",
-    "method": "POST",
-    "path": "/api/v3/letters/templates/actions/generate-from-url",
-    "summary": "Generate a template from a URL (coming soon)",
-    "description": "Creates a new, empty newsletter template and dispatches a background job to populate it by fetching\nan external newsletter archive URL and converting its content into Letterhead blocks with AI.\n\nThe response returns immediately with the identifier of the (initially empty) template; the blocks\npopulate asynchronously once the fetch-and-convert job completes.\n\nThis endpoint is not yet generally available.",
-    "takesBody": true,
-    "bodyRequired": true,
-    "multipart": true,
-    "flags": [
-      {
-        "name": "url",
-        "flag": "url",
-        "in": "body",
-        "required": false,
-        "type": "string",
-        "description": ""
-      }
-    ]
-  },
-  {
-    "group": "letters",
-    "sdkGroup": "letters",
     "command": "list-active-templates",
     "operationId": "listActiveTemplates",
     "method": "GET",
@@ -3142,10 +3183,10 @@ export const commandCatalog: CommandEntry[] = [
         "name": "channels[]",
         "flag": "channels",
         "in": "query",
-        "required": true,
+        "required": false,
         "type": "array",
         "itemType": "string",
-        "description": "`string[]` | An array of channel identifiers (or channel \"slugs\")."
+        "description": "(optional) `string[]` | Channel identifiers (or channel \"slugs\") to narrow the list to. Leave it out to list active templates from every channel in your company. Your company-wide templates are always included."
       }
     ]
   },
@@ -3315,7 +3356,7 @@ export const commandCatalog: CommandEntry[] = [
         "name": "channel",
         "flag": "channel",
         "in": "body",
-        "required": false,
+        "required": true,
         "type": "string",
         "description": ""
       },
@@ -3371,7 +3412,7 @@ export const commandCatalog: CommandEntry[] = [
         "name": "channel",
         "flag": "channel",
         "in": "body",
-        "required": false,
+        "required": true,
         "type": "string",
         "description": ""
       },
@@ -3379,7 +3420,7 @@ export const commandCatalog: CommandEntry[] = [
         "name": "segment",
         "flag": "segment",
         "in": "body",
-        "required": false,
+        "required": true,
         "type": "integer",
         "description": "The integer identifier of your target segment, which is either all or a subset of your target channel."
       },
@@ -3460,6 +3501,61 @@ export const commandCatalog: CommandEntry[] = [
   {
     "group": "letters",
     "sdkGroup": "letters",
+    "command": "schedule-a-letter",
+    "operationId": "scheduleALetter",
+    "method": "POST",
+    "path": "/api/v3/letters/{letterUuid}/actions/schedule",
+    "summary": "Schedule a letter",
+    "description": "Schedule an existing letter to go out at a time you choose, or as soon as possible if you leave\n`date` out. Create the letter first, for example with **Create a draft**, then schedule it here.\nScheduling a letter that is already scheduled moves it to the new time.\n\n`date` is read in the newsletter's own timezone and must be at least a minute in the future.\n\nIf the letter is an active template, Letterhead copies it into a new edition and schedules the\ncopy, leaving the template as it was. A letter that has already been sent can't be scheduled.\n\nScheduling through this endpoint isn't switched on for every account. Where it isn't, the\nendpoint answers `404` with \"Scheduling through the v3 API is not enabled.\"",
+    "takesBody": true,
+    "bodyRequired": true,
+    "multipart": false,
+    "flags": [
+      {
+        "name": "letterUuid",
+        "flag": "letter-uuid",
+        "in": "path",
+        "required": true,
+        "type": "string",
+        "description": "The letter's unique identifier — an alphanumeric string around ten characters, e.g. `ludctamgd6`."
+      },
+      {
+        "name": "channel",
+        "flag": "channel",
+        "in": "body",
+        "required": true,
+        "type": "string",
+        "description": "The slug of the channel the letter belongs to."
+      },
+      {
+        "name": "segment",
+        "flag": "segment",
+        "in": "body",
+        "required": true,
+        "type": "integer",
+        "description": "The integer identifier of your target segment, which is either all or a subset of your target channel."
+      },
+      {
+        "name": "date",
+        "flag": "date",
+        "in": "body",
+        "required": false,
+        "type": "string",
+        "description": "(optional) When to send, as `YYYY-MM-DDTHH:MM:SS` in the newsletter's timezone. Leave it out to send as soon as possible."
+      },
+      {
+        "name": "subject",
+        "flag": "subject",
+        "in": "body",
+        "required": false,
+        "type": "string",
+        "description": "(optional) Override the letter's subject line for this send."
+      }
+    ]
+  },
+  {
+    "group": "letters",
+    "sdkGroup": "letters",
     "command": "run-preflight-agents-on-a-letter",
     "operationId": "runPreflightAgentsOnALetter",
     "method": "POST",
@@ -3488,7 +3584,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "GET",
     "path": "/api/v3/letters/{letterUuid}/agents/runs",
     "summary": "List agent activity on a letter",
-    "description": "Provided you have any preflight agents, this endpoint allows you to trigger them. The newsletter must be in a preflight _status_ - that is, `scheduling` - for the agents to actually run.\n\n`v3` endpoints expect a company API key.",
+    "description": "List the agent runs and judgments for a letter.\n\n`v3` endpoints expect a company API key.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -5284,7 +5380,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "GET",
     "path": "/api/v3/promotions",
     "summary": "List promotions",
-    "description": "List promotions for the authenticated company, with filtering, sorting, and pagination.\n\n`v3` endpoints expect a company API key.\n\n## Response field naming note\n\nThe list response uses `image` and `position` for two fields that the **Get a promotion** endpoint exposes as `imageUrl` and `zone`. Same data, different keys — this is a legacy inconsistency in the API. Treat them as aliases. The same applies to `promotionCampaignUid` (list) vs the campaign-uid embedded in the show response.",
+    "description": "List promotions for the authenticated company, with filtering, sorting, and pagination.\n\n`v3` endpoints expect a company API key.\n\n## Response field naming note\n\nThe list response uses `image` for the field that the **Get a promotion** endpoint exposes as `imageUrl`. Same data, different key — this is a legacy inconsistency in the API. The same applies to `promotionCampaignUid` (list) vs the campaign-uid embedded in the show response.\n\n`position` is **not** an alias of `zone`: it is an integer, the zone code (`1` = A through `10` = J) or the auto-inject position. Each item also carries a separate `zone` letter field (null when the promotion has no zone), plus `type` (integer or null), `autoInject` (boolean) and `autoInjectPosition` (integer).",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -6079,8 +6175,8 @@ export const commandCatalog: CommandEntry[] = [
     "operationId": "listPromotionListings",
     "method": "GET",
     "path": "/api/v3/promotions/listings",
-    "summary": "List promotion listings",
-    "description": "List the placements (self-serve marketplace listings) your company offers for sale to\nadvertisers. This is the publisher-authenticated management view; the unauthenticated public\nstorefront advertisers browse is a separate, non-`v3` surface.\n\n`v3` endpoints expect a company API key.",
+    "summary": "List promotion listings (coming soon)",
+    "description": "List the placements (self-serve marketplace listings) your company offers for sale to\nadvertisers. This is the publisher-authenticated management view; the unauthenticated public\nstorefront advertisers browse is a separate, non-`v3` surface.\n\n`v3` endpoints expect a company API key.\n\nThis endpoint is not yet generally available: until it is released to your account, requests return\n`404`.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -6126,8 +6222,8 @@ export const commandCatalog: CommandEntry[] = [
     "operationId": "createPromotionListing",
     "method": "POST",
     "path": "/api/v3/promotions/listings",
-    "summary": "Create a promotion listing",
-    "description": "Create a new self-serve marketplace listing — a placement your company offers for sale.\n\n`v3` endpoints expect a company API key.",
+    "summary": "Create a promotion listing (coming soon)",
+    "description": "Create a new self-serve marketplace listing — a placement your company offers for sale.\n\n`v3` endpoints expect a company API key.\n\nThis endpoint is not yet generally available: until it is released to your account, requests return\n`404`.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -6222,8 +6318,8 @@ export const commandCatalog: CommandEntry[] = [
     "operationId": "updatePromotionListing",
     "method": "POST",
     "path": "/api/v3/promotions/listings/{listingUniqueId}",
-    "summary": "Update a promotion listing",
-    "description": "Partial update of a promotion listing — every field is optional and only the fields sent are\nchanged. Sending `channels` replaces the listing's whole channel set.\n\n`v3` endpoints expect a company API key.",
+    "summary": "Update a promotion listing (coming soon)",
+    "description": "Partial update of a promotion listing — every field is optional and only the fields sent are\nchanged. Sending `channels` replaces the listing's whole channel set.\n\n`v3` endpoints expect a company API key.\n\nThis endpoint is not yet generally available: until it is released to your account, requests return\n`404`.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -6326,8 +6422,8 @@ export const commandCatalog: CommandEntry[] = [
     "operationId": "deletePromotionListing",
     "method": "DELETE",
     "path": "/api/v3/promotions/listings/{listingUniqueId}",
-    "summary": "Delete a promotion listing",
-    "description": "Delete a promotion listing. Returns no content on success.\n\n`v3` endpoints expect a company API key.",
+    "summary": "Delete a promotion listing (coming soon)",
+    "description": "Delete a promotion listing. Returns no content on success.\n\n`v3` endpoints expect a company API key.\n\nThis endpoint is not yet generally available: until it is released to your account, requests return\n`404`.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -6349,8 +6445,8 @@ export const commandCatalog: CommandEntry[] = [
     "operationId": "listPromotionPurchases",
     "method": "GET",
     "path": "/api/v3/promotions/purchases",
-    "summary": "List promotion purchases",
-    "description": "List every purchase ever made against your company's promotion listings — a purchase stays\nlisted for its whole lifecycle (not just while pending review), so check each item's `status`\nto see what's still actionable.\n\n`v3` endpoints expect a company API key.",
+    "summary": "List promotion purchases (coming soon)",
+    "description": "List every purchase ever made against your company's promotion listings — a purchase stays\nlisted for its whole lifecycle (not just while pending review), so check each item's `status`\nto see what's still actionable.\n\n`v3` endpoints expect a company API key.\n\nThis endpoint is not yet generally available: until it is released to your account, requests return\n`404`.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -6363,8 +6459,8 @@ export const commandCatalog: CommandEntry[] = [
     "operationId": "previewPromotionPurchase",
     "method": "GET",
     "path": "/api/v3/promotions/purchases/{purchaseUniqueId}/preview",
-    "summary": "Preview a purchase's ad creative",
-    "description": "Render the advertiser-submitted creative for a pending purchase and return it directly as\n`text/html` (not the usual JSON envelope) — used by the publisher to review the ad before\napproving it.\n\n`v3` endpoints expect a company API key.",
+    "summary": "Preview a purchase's ad creative (coming soon)",
+    "description": "Render the advertiser-submitted creative for a pending purchase and return it directly as\n`text/html` (not the usual JSON envelope) — used by the publisher to review the ad before\napproving it.\n\n`v3` endpoints expect a company API key.\n\nThis endpoint is not yet generally available: until it is released to your account, requests return\n`404`.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -6386,8 +6482,8 @@ export const commandCatalog: CommandEntry[] = [
     "operationId": "reviewPromotionPurchase",
     "method": "POST",
     "path": "/api/v3/promotions/purchases/{purchaseUniqueId}",
-    "summary": "Review a promotion purchase",
-    "description": "The publisher's review decision on a pending purchase: approve it, reject it, or request\nchanges from the advertiser. `feedback` is required when rejecting or requesting changes, so\nthe buyer knows why. A purchase's payment status is never editable here.\n\n`v3` endpoints expect a company API key.",
+    "summary": "Review a promotion purchase (coming soon)",
+    "description": "The publisher's review decision on a pending purchase: approve it, reject it, or request\nchanges from the advertiser. `feedback` is required when rejecting or requesting changes, so\nthe buyer knows why. A purchase's payment status is never editable here.\n\n`v3` endpoints expect a company API key.\n\nThis endpoint is not yet generally available: until it is released to your account, requests return\n`404`.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -7264,7 +7360,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "POST",
     "path": "/api/v3/reports/export",
     "summary": "Export a report by email",
-    "description": "Builds a CSV report across the newsletters and date range you choose, then emails a download link to each recipient. The request returns as soon as the export is queued; the file arrives by email, usually within a few minutes. Each download link works for 7 days.\n\nChoose the report with `reportType`:\n\n- `1` — **Clicks.** One row per link per edition: URL, total clicks, unique clicks, the edition, its letter ID, and the newsletter.\n- `2` — **Engagement.** One row per edition published in the range: sent, delivered, accepted, bounces (hard and soft, with rates), total opens, unique opens, unique confirmed opens, total clicks, unique clicks, and unsubscribes.\n- `3` — **Growth.** One row per newsletter: total audience, subscribers, new subscribers, not subscribed, pending opt-in, unsubscribed, and cleaned, plus the size of each engagement group (Loyalists, New & Engaged, Casual, Fading, Ghosts, Single Newsletter) and how much each changed over the range.\n\nThese are rolled-up figures per edition, per link, or per newsletter. They don't list individual contacts — to read one contact's engagement, use **Get a contact's engagement breakdown**.\n\n`from` and `to` are calendar days and both are included in full.\n\nThis is a company-level (v3) request. Authenticate with a company API key as a Bearer token.",
+    "description": "Builds a CSV report across the newsletters and date range you choose, then emails a download link to each recipient. The request returns as soon as the export is queued; the file arrives by email, usually within a few minutes. Each download link works for 7 days.\n\nChoose the report with `reportType`:\n\n- `1` — **Clicks.** One row per link per edition: URL, total clicks, unique clicks, the edition, its letter ID, and the newsletter.\n- `2` — **Engagement.** One row per edition published in the range: sent, delivered, accepted, bounces (hard and soft, with rates), total opens, unique opens, unique confirmed opens, total clicks, unique clicks, and unsubscribes.\n- `3` — **Growth.** One row per newsletter: total audience, subscribers, new subscribers, not subscribed, pending opt-in, unsubscribed, and cleaned, plus the size of each engagement group (Loyalists, New, Casual, Fading, Ghosts, Single Newsletter) and how much each changed over the range.\n\nThese are rolled-up figures per edition, per link, or per newsletter. They don't list individual contacts — to read one contact's engagement, use **Get a contact's engagement breakdown**.\n\n`from` and `to` are calendar days and both are included in full.\n\nThis is a company-level (v3) request. Authenticate with a company API key as a Bearer token.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -7515,7 +7611,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "POST",
     "path": "/api/v3/automations/{automationUniqueId}/actions/reactivate-and-restart",
     "summary": "Reactivate and restart an automation",
-    "description": "This endpoint restarts the specified automation, in the event that as part of editorial -- someone didn't republish a change -- the automation disabled itself. Yep - this is a pretty specific use-case. The unpublished template will be published and then subsequently available to future automation use - and then the automation itself will be re-enabled.\n\nOur `v3` endpoints require a company-level API key.",
+    "description": "This endpoint restarts an automation that stopped because its template was switched off -- for example, someone didn't republish a change as part of editorial and the automation disabled itself. Yep - this is a pretty specific use-case. The unpublished template will be published and then subsequently available to future automation use - and then the automation itself will be re-enabled.\n\nThe automation resumes on its normal schedule. No newsletter is sent by this call. If the automation hasn't stopped on an error, nothing changes and the call returns `200`. An automation that stopped for any other reason (for example, no template selected, repeated content, a deleted segment, or an unavailable email provider connection) cannot be reactivated this way and returns `422` with a message naming what to fix first.\n\nOur `v3` endpoints require a company-level API key.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": true,
@@ -7538,7 +7634,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "GET",
     "path": "/api/v3/automations/email-preferences",
     "summary": "Get an automation notification email preference",
-    "description": "Automations are one of several events Letterhead can email a teammate about — this and the\nmatching `PUT` endpoint read and set the signed-in user's email notification preference for one\nevent at a time. `eventSlug` accepts the two automation events\n(`automation_deactivated`, `automation_template_reactivated`) as well as Letterhead's other\nnotification events (imports/exports finishing, a review being requested, an AI text generation\nfailing, new comments, a duplicate email being detected, an RSS feed failure, a system or webhook\nfailure, a goal being reached, and an Analyze agent finishing).\n\nThis reads the current user's own preference, so it authenticates as a signed-in user rather than\na company API key and is not available to external integrations.",
+    "description": "Automations are one of several events Letterhead can email a teammate about — this and the\nmatching `PUT` endpoint read and set the signed-in user's email notification preference for one\nevent at a time. `eventSlug` accepts the two automation events\n(`automation_deactivated`, `automation_template_reactivated`) as well as Letterhead's other\nnotification events (imports/exports finishing, an email being sent, a review being requested,\nan AI text generation failing, new comments, a duplicate email being detected, an RSS feed\nfailure, a system or webhook failure, a goal being reached, an Analyze agent finishing, a\nscheduled newsletter that couldn't be sent, and a sending domain's warm-up being held or\npaused). The accepted values are listed on the `eventSlug` parameter.\n\nThis reads the current user's own preference, so it authenticates as a signed-in user rather than\na company API key and is not available to external integrations.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -7760,7 +7856,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "GET",
     "path": "/api/v3/transactionals/{uniqueId}",
     "summary": "Get a transactional send's status",
-    "description": "Where one transactional send stands, looked up by the `uniqueId` that\n`POST /api/v3/transactionals/actions/send` returned: whether it is still queued, was\naccepted or refused by SparkPost, and — once accepted — whether it was delivered, bounced,\nor marked as spam. Refused and bounced sends carry the reason.\n\n**Authorization:** Bearer token (company-level API key). The caller must be a company\nadministrator, and a company administrator sees only their own company's sends.\n\n**Availability:** Requires your tenant to be opted into transactional email, and send status\nto be enabled for your account. Where either is off, this answers `404`.\n\n**Statuses:**\n- `queued` — Letterhead has the send and has not yet had a final answer from SparkPost.\n- `accepted` — SparkPost accepted the email. Look it up again later to see what happened next.\n- `refused` — SparkPost would not take the email (for example, an address that cannot receive\n  mail), or Letterhead could not reach SparkPost after every retry. `reason` says which.\n- `delivered` — the recipient's mail server accepted the email.\n- `bounced` — the email bounced. `reason.code` is the bounce type.\n- `spam_complaint` — the recipient marked the email as spam.\n\nThe latest event wins, so an email that was delivered and later bounced reads `bounced`.",
+    "description": "Where one transactional send stands, looked up by the `uniqueId` that\n`POST /api/v3/transactionals/actions/send` returned: whether it is still queued, was\naccepted or refused by SparkPost, and — once accepted — whether it was delivered, bounced,\nor marked as spam. Refused and bounced sends carry the reason.\n\n**Authorization:** Bearer token (company-level API key). The caller must be a company\nadministrator, and a company administrator sees only their own company's sends.\n\n**Availability:** Requires your tenant to be opted into transactional email (the same\ndeployment setting `actions/send` needs). Where it is off, this answers `404`.\n\n**Statuses:**\n- `queued` — Letterhead has the send and has not yet had a final answer from SparkPost.\n- `accepted` — SparkPost accepted the email. Look it up again later to see what happened next.\n- `refused` — SparkPost would not take the email (for example, an address that cannot receive\n  mail), or Letterhead could not reach SparkPost after every retry. `reason` says which.\n- `delivered` — the recipient's mail server accepted the email.\n- `bounced` — the email bounced. `reason.code` is the bounce type.\n- `spam_complaint` — the recipient marked the email as spam.\n\nThe latest event wins, so an email that was delivered and later bounced reads `bounced`.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -7783,7 +7879,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "GET",
     "path": "/api/v3/transactionals/tags/{tagUniqueId}/sends",
     "summary": "List a transactional tag's sends with their status",
-    "description": "The newest 100 sends carrying one transactional tag, newest first, each with the same\n`status`, `reason` and `updatedAt` the single-send lookup gives. Use it to see which sends\nunder a tag were refused or bounced, and why.\n\n**Authorization:** Bearer token (company-level API key). The caller must be a company\nadministrator, and a company administrator sees only their own company's sends.\n\n**Availability:** Requires your tenant to be opted into transactional email, and send status\nto be enabled for your account. Where either is off, this answers `404`.\n\n**Window:** `from` and `to` filter by when each send was made, as in\n`GET /api/v3/transactionals/tags/metrics`. The window defaults to the last 90 days and cannot\nexceed 90 days; a larger window, or `from` after `to`, answers `422`.\n\n**Statuses:**\n- `queued` — Letterhead has the send and has not yet had a final answer from SparkPost.\n- `accepted` — SparkPost accepted the email. Look it up again later to see what happened next.\n- `refused` — SparkPost would not take the email (for example, an address that cannot receive\n  mail), or Letterhead could not reach SparkPost after every retry. `reason` says which.\n- `delivered` — the recipient's mail server accepted the email.\n- `bounced` — the email bounced. `reason.code` is the bounce type.\n- `spam_complaint` — the recipient marked the email as spam.\n\nThe latest event wins, so an email that was delivered and later bounced reads `bounced`.",
+    "description": "The newest 100 sends carrying one transactional tag, newest first, each with the same\n`status`, `reason` and `updatedAt` the single-send lookup gives. Use it to see which sends\nunder a tag were refused or bounced, and why.\n\n**Authorization:** Bearer token (company-level API key). The caller must be a company\nadministrator, and a company administrator sees only their own company's sends.\n\n**Availability:** Requires your tenant to be opted into transactional email (the same\ndeployment setting `actions/send` needs). Where it is off, this answers `404`.\n\n**Window:** `from` and `to` filter by when each send was made, as in\n`GET /api/v3/transactionals/tags/metrics`. The window defaults to the last 90 days and cannot\nexceed 90 days; a larger window, or `from` after `to`, answers `422`.\n\n**Statuses:**\n- `queued` — Letterhead has the send and has not yet had a final answer from SparkPost.\n- `accepted` — SparkPost accepted the email. Look it up again later to see what happened next.\n- `refused` — SparkPost would not take the email (for example, an address that cannot receive\n  mail), or Letterhead could not reach SparkPost after every retry. `reason` says which.\n- `delivered` — the recipient's mail server accepted the email.\n- `bounced` — the email bounced. `reason.code` is the bounce type.\n- `spam_complaint` — the recipient marked the email as spam.\n\nThe latest event wins, so an email that was delivered and later bounced reads `bounced`.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -7908,45 +8004,6 @@ export const commandCatalog: CommandEntry[] = [
   {
     "group": "teams",
     "sdkGroup": "teams",
-    "command": "create-a-virtual-company-admin",
-    "operationId": "createAVirtualCompanyAdmin",
-    "method": "POST",
-    "path": "/api/v3/teams/virtual-company-admin",
-    "summary": "Create a virtual company and its administrator",
-    "description": "On a shared tenant where one org's brands are grouped into separate companies, creates the company (if it doesn't already exist) and grants the given email address company-administrator access to it.",
-    "takesBody": true,
-    "bodyRequired": true,
-    "multipart": false,
-    "flags": [
-      {
-        "name": "companyName",
-        "flag": "company-name",
-        "in": "body",
-        "required": true,
-        "type": "string",
-        "description": "Name of the company to create or reuse."
-      },
-      {
-        "name": "orgSlug",
-        "flag": "org-slug",
-        "in": "body",
-        "required": true,
-        "type": "string",
-        "description": "Slug of the brand/organization the company is created under."
-      },
-      {
-        "name": "email",
-        "flag": "email",
-        "in": "body",
-        "required": true,
-        "type": "string",
-        "description": "Email address to grant company-administrator access to."
-      }
-    ]
-  },
-  {
-    "group": "teams",
-    "sdkGroup": "teams",
     "command": "invite-a-company-team-member",
     "operationId": "inviteACompanyTeamMember",
     "method": "POST",
@@ -8005,6 +8062,14 @@ export const commandCatalog: CommandEntry[] = [
         "required": true,
         "type": "boolean",
         "description": ""
+      },
+      {
+        "name": "billingAccess",
+        "flag": "billing-access",
+        "in": "body",
+        "required": false,
+        "type": "boolean",
+        "description": "Whether this member holds billing access. Only account admins can hold it, so with `accountAdminAccess` set to `false` the member has no billing access, whatever you send here. Leave it out to keep their billing access as it is. It applies only where your billing is managed in Letterhead, and is ignored elsewhere. A company API key can't change who holds billing access, so a request made with one that would change it is refused, including one that turns off account-admin access for someone who holds it."
       },
       {
         "name": "temporary",
@@ -8069,6 +8134,14 @@ export const commandCatalog: CommandEntry[] = [
         "required": true,
         "type": "boolean",
         "description": ""
+      },
+      {
+        "name": "billingAccess",
+        "flag": "billing-access",
+        "in": "body",
+        "required": false,
+        "type": "boolean",
+        "description": "Whether this member holds billing access. Only account admins can hold it, so with `accountAdminAccess` set to `false` the member has no billing access, whatever you send here. Leave it out to keep their billing access as it is. It applies only where your billing is managed in Letterhead, and is ignored elsewhere. A company API key can't change who holds billing access, so a request made with one that would change it is refused, including one that turns off account-admin access for someone who holds it."
       }
     ]
   },
@@ -8080,7 +8153,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "DELETE",
     "path": "/api/v3/teams/company/{platformUserUniqueId}",
     "summary": "Remove a company team member",
-    "description": "Removes the given team member's access to your company.",
+    "description": "Removes the given team member's access to your company. Where your billing is managed in Letterhead, a company API key can't remove someone who holds billing access.",
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
@@ -8107,7 +8180,24 @@ export const commandCatalog: CommandEntry[] = [
     "takesBody": false,
     "bodyRequired": false,
     "multipart": false,
-    "flags": []
+    "flags": [
+      {
+        "name": "limit",
+        "flag": "limit",
+        "in": "query",
+        "required": false,
+        "type": "integer",
+        "description": "Number of agents to return, from 1 to 100. Defaults to 10."
+      },
+      {
+        "name": "page",
+        "flag": "page",
+        "in": "query",
+        "required": false,
+        "type": "integer",
+        "description": "Page number, starting at 1. Defaults to 1."
+      }
+    ]
   },
   {
     "group": "agents",
@@ -8120,15 +8210,48 @@ export const commandCatalog: CommandEntry[] = [
     "description": "Create a new agent for the company.",
     "takesBody": true,
     "bodyRequired": true,
-    "multipart": true,
+    "multipart": false,
     "flags": [
       {
         "name": "type",
         "flag": "type",
         "in": "body",
         "required": false,
+        "type": "integer",
+        "description": "Required. 0 for a Preflight agent, 2 for an Analyze agent. Analyze agents return a 403 when your company does not have Analyze agents turned on."
+      },
+      {
+        "name": "name",
+        "flag": "name",
+        "in": "body",
+        "required": false,
         "type": "string",
+        "description": "Up to 255 characters."
+      },
+      {
+        "name": "guidelines",
+        "flag": "guidelines",
+        "in": "body",
+        "required": false,
+        "type": "string",
+        "description": "Instructions for the agent, up to 1,500 characters."
+      },
+      {
+        "name": "channels",
+        "flag": "channels",
+        "in": "body",
+        "required": false,
+        "type": "array",
+        "itemType": "string",
         "description": ""
+      },
+      {
+        "name": "runMode",
+        "flag": "run-mode",
+        "in": "body",
+        "required": false,
+        "type": "integer",
+        "description": "0 manual, 1 automatic, 2 on a schedule. Preflight agents can use 0 or 1. Analyze agents need 2 before they can be activated."
       }
     ]
   },
@@ -8163,7 +8286,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "POST",
     "path": "/api/v3/agents/{agentUuid}",
     "summary": "Update an agent",
-    "description": "Update an agent's name, guidelines, run mode, or channel scope. Only the fields present in the request body change.",
+    "description": "Update an agent's name, guidelines, run mode, frequency, or channel scope. Only the fields present in the request body change.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -8198,7 +8321,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "body",
         "required": false,
         "type": "integer",
-        "description": ""
+        "description": "0 manual, 1 automatic, 2 on a schedule. Preflight agents can use 0 or 1. Analyze agents need 2 before they can be activated."
       },
       {
         "name": "channels",
@@ -8242,7 +8365,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "POST",
     "path": "/api/v3/agents/{agentUuid}/actions/activate",
     "summary": "Activate an agent",
-    "description": "Activate an agent so it starts running on its configured schedule.",
+    "description": "Activate an agent so it starts running: Preflight agents on your letters, Analyze agents on their schedule.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,
@@ -8355,7 +8478,7 @@ export const commandCatalog: CommandEntry[] = [
         "in": "query",
         "required": false,
         "type": "string",
-        "description": "Free-text search over run content."
+        "description": "Free-text search over agent name and letter title."
       }
     ]
   },
@@ -8521,7 +8644,7 @@ export const commandCatalog: CommandEntry[] = [
     "method": "POST",
     "path": "/api/v3/agents/{agentUuid}/runs",
     "summary": "Run an agent",
-    "description": "Run an agent against a resource — currently a letter — identified by `resourceUniqueId`. Returns the created run.",
+    "description": "Run an agent against a resource — currently a letter — identified by `resourceUniqueId`. Returns the created run. Only Preflight agents can be run this way (an Analyze agent gets a 422), and the agent must be active with retries left.",
     "takesBody": true,
     "bodyRequired": true,
     "multipart": false,

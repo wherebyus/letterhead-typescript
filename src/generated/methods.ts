@@ -22,6 +22,8 @@ export const createGeneratedMethods = (call: RequestCaller) => ({
       call('POST', "/api/v3/contacts/browse", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'browseContactsWithFilters'>>,
     startAContactsExport: (...args: OperationArgList<'startAContactsExport'>) =>
       call('POST', "/api/v3/contacts/export", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'startAContactsExport'>>,
+    startAnEngagementEventsExport: (...args: OperationArgList<'startAnEngagementEventsExport'>) =>
+      call('POST', "/api/v3/contacts/export/events", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'startAnEngagementEventsExport'>>,
     getAContactsExport: (...args: OperationArgList<'getAContactsExport'>) =>
       call('GET', "/api/v3/contacts/exports/{exportId}", args[0], { sendsBody: false, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'getAContactsExport'>>,
     listTags: (...args: OperationArgList<'listTags'>) =>
@@ -172,8 +174,6 @@ export const createGeneratedMethods = (call: RequestCaller) => ({
       call('POST', "/api/v3/letters/metrics", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'listLetterMetrics'>>,
     listTopPerformingLetters: (...args: OperationArgList<'listTopPerformingLetters'>) =>
       call('GET', "/api/v3/letters/metrics/top-performers", args[0], { sendsBody: false, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'listTopPerformingLetters'>>,
-    generateATemplateFromAURL: (...args: OperationArgList<'generateATemplateFromAURL'>) =>
-      call('POST', "/api/v3/letters/templates/actions/generate-from-url", args[0], { sendsBody: true, multipart: true, parseAs: 'json' }) as Promise<OperationResult<'generateATemplateFromAURL'>>,
     listActiveTemplates: (...args: OperationArgList<'listActiveTemplates'>) =>
       call('GET', "/api/v3/letters/templates/active", args[0], { sendsBody: false, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'listActiveTemplates'>>,
     retrieveALetter: (...args: OperationArgList<'retrieveALetter'>) =>
@@ -188,6 +188,8 @@ export const createGeneratedMethods = (call: RequestCaller) => ({
       call('POST', "/api/v3/letters/{letterUuid}/actions/send", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'sendALetterFromATemplate'>>,
     sendALetterImmediately: (...args: OperationArgList<'sendALetterImmediately'>) =>
       call('POST', "/api/v3/letters/{letterUuid}/actions/send-now", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'sendALetterImmediately'>>,
+    scheduleALetter: (...args: OperationArgList<'scheduleALetter'>) =>
+      call('POST', "/api/v3/letters/{letterUuid}/actions/schedule", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'scheduleALetter'>>,
     runPreflightAgentsOnALetter: (...args: OperationArgList<'runPreflightAgentsOnALetter'>) =>
       call('POST', "/api/v3/letters/{letterUuid}/agents/actions/run-preflight", args[0], { sendsBody: true, multipart: true, parseAs: 'json' }) as Promise<OperationResult<'runPreflightAgentsOnALetter'>>,
     listAgentActivityOnALetter: (...args: OperationArgList<'listAgentActivityOnALetter'>) =>
@@ -406,8 +408,6 @@ export const createGeneratedMethods = (call: RequestCaller) => ({
       call('POST', "/api/v3/teams/member", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'createACompanyAdministrator'>>,
     listCompaniesOnThisTenant: (...args: OperationArgList<'listCompaniesOnThisTenant'>) =>
       call('GET', "/api/v3/teams/companies", args[0], { sendsBody: false, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'listCompaniesOnThisTenant'>>,
-    createAVirtualCompanyAdmin: (...args: OperationArgList<'createAVirtualCompanyAdmin'>) =>
-      call('POST', "/api/v3/teams/virtual-company-admin", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'createAVirtualCompanyAdmin'>>,
     inviteACompanyTeamMember: (...args: OperationArgList<'inviteACompanyTeamMember'>) =>
       call('POST', "/api/v3/teams/company", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'inviteACompanyTeamMember'>>,
     updateACompanyTeamMember: (...args: OperationArgList<'updateACompanyTeamMember'>) =>
@@ -419,7 +419,7 @@ export const createGeneratedMethods = (call: RequestCaller) => ({
     listAllAgents: (...args: OperationArgList<'listAllAgents'>) =>
       call('GET', "/api/v3/agents", args[0], { sendsBody: false, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'listAllAgents'>>,
     createAnAgent: (...args: OperationArgList<'createAnAgent'>) =>
-      call('POST', "/api/v3/agents", args[0], { sendsBody: true, multipart: true, parseAs: 'json' }) as Promise<OperationResult<'createAnAgent'>>,
+      call('POST', "/api/v3/agents", args[0], { sendsBody: true, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'createAnAgent'>>,
     getAnAgent: (...args: OperationArgList<'getAnAgent'>) =>
       call('GET', "/api/v3/agents/{agentUuid}", args[0], { sendsBody: false, multipart: false, parseAs: 'json' }) as Promise<OperationResult<'getAnAgent'>>,
     updateAnAgent: (...args: OperationArgList<'updateAnAgent'>) =>

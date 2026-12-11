@@ -98,7 +98,7 @@ describe('createLetterheadClient', () => {
     const form = new FormData();
     form.set('url', 'https://example.org');
 
-    await client.raw.POST('/api/v3/letters/templates/actions/generate-from-url', {
+    await client.raw.POST('/api/v3/curations/discover', {
       body: form as never,
     });
 
@@ -113,7 +113,7 @@ describe('request bodies', () => {
     const form = new FormData();
     form.set('url', 'https://example.org');
 
-    await client.raw.POST('/api/v3/letters/templates/actions/generate-from-url', { body: form as never });
+    await client.raw.POST('/api/v3/curations/discover', { body: form as never });
 
     expect(form.get('api')).toBeNull();
     expect(captured[0]?.body).toContain('name="api"');
