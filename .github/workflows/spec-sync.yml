@@ -1,8 +1,10 @@
 name: Spec sync
 
 # Keeps the SDK in step with the published API description. Every day (and on demand) it fetches the spec, and when
-# it changed, regenerates the types and methods, runs the same checks CI runs, and opens a pull request. A person
-# merges it and releases (bump `version`, push a `vX.Y.Z` tag, as in CONTRIBUTING.md).
+# it changed, regenerates the types and methods, runs the same checks CI runs, opens or updates a pull request, and
+# starts CI on it. A person merges it and releases (bump `version`, push a `vX.Y.Z` tag, as in CONTRIBUTING.md). If
+# any step fails, it says so in an issue labelled spec-sync, because a sync that fails quietly is how an SDK falls
+# behind its API.
 on:
   schedule:
     - cron: '17 6 * * *'
@@ -15,6 +17,8 @@ concurrency:
 permissions:
   contents: write
   pull-requests: write
+  issues: write
+  actions: write
 
 jobs:
   sync:
@@ -50,7 +54,7 @@ jobs:
           npm run test:dist
           npm run build:cli
           npm run test:cli-dist
-      - name: Open or update the pull request
+      - name: Open or update the pull request, and start CI on it
         if: steps.changed.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,16 +69,36 @@ jobs:
           git add spec src/generated
           git commit -m "feat(sdk): pick up API changes from the published spec"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git" "$branch"
-          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
-            gh pr create --base main --head "$branch" \
+          if [ -z "$(gh pr list --repo "$REPOSITORY" --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --repo "$REPOSITORY" --base main --head "$branch" \
               --title "feat(sdk): pick up API changes from the published spec" \
-              --body "The published API description changed. This regenerates the SDK's types and methods and the CLI's commands from it; the workflow already ran typecheck, tests, both builds and their smoke tests. Release both packages after merging. Pull requests opened by a workflow do not start CI on their own, so close and reopen this one to run it before merging."
+              --body "The published API description changed. This regenerates the SDK's types and methods and the CLI's commands from it; the workflow already ran typecheck, tests, both builds and their smoke tests. Release both packages after merging."
           fi
+          # A push made with this workflow's token starts no workflow, except one started by name.
+          gh workflow run ci.yml --repo "$REPOSITORY" --ref "$branch"
       - name: Close a pull request the spec no longer needs
         if: steps.changed.outputs.changed == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          for number in $(gh pr list --head spec-sync --state open --json number --jq '.[].number'); do
-            gh pr close "$number" --comment "The published spec now matches main, so there is nothing to sync."
+          for number in $(gh pr list --repo "$REPOSITORY" --head spec-sync --state open --json number --jq '.[].number'); do
+            gh pr close "$number" --repo "$REPOSITORY" --comment "The published spec now matches main, so there is nothing to sync."
           done
+      - name: Say so when the sync fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create spec-sync --repo "$REPOSITORY" --color B60205 \
+            --description "The daily spec sync needs a person" 2>/dev/null || true
+          open=$(gh issue list --repo "$REPOSITORY" --label spec-sync --state open --json number --jq '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$REPOSITORY" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --repo "$REPOSITORY" --label spec-sync \
+              --title "Spec sync is failing: the SDK is not picking up API changes" \
+              --body "The daily spec sync failed, so changes to the published API are not reaching the SDK or the CLI. Most often the new spec breaks a test or a type check; run the steps in CONTRIBUTING.md locally (npm run spec:pull, npm run generate, then the checks) to see which, fix it in a pull request, then close this issue. Run: $RUN_URL"
+          fi
