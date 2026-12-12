@@ -7754,15 +7754,128 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 200 OK. Same shape as `GET /api/v3/contacts/{email}/activity`. */
+            /** @description 200 OK */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "items": {
+                     *         "entries": [
+                     *           {
+                     *             "type": "click",
+                     *             "occurredAt": "2026-08-14T14:22:07+00:00",
+                     *             "campaignId": "9f1c0925-3f0e-59b5-b26a-62e952f17f57",
+                     *             "letterTitle": "The Thursday Briefing",
+                     *             "linkUrl": "https://example.com/city-council-votes-on-transit-plan",
+                     *             "channelName": "Daily Digest",
+                     *             "channel": "daily-digest",
+                     *             "bounceType": null,
+                     *             "bounceReason": null,
+                     *             "purchaseAmount": null,
+                     *             "purchaseCurrency": null,
+                     *             "purchaseSource": null,
+                     *             "purchaseProductName": null,
+                     *             "isPromotion": false,
+                     *             "ipAddress": "203.0.113.42"
+                     *           },
+                     *           {
+                     *             "type": "open",
+                     *             "occurredAt": "2026-08-14T14:21:35+00:00",
+                     *             "campaignId": "9f1c0925-3f0e-59b5-b26a-62e952f17f57",
+                     *             "letterTitle": "The Thursday Briefing",
+                     *             "linkUrl": null,
+                     *             "channelName": "Daily Digest",
+                     *             "channel": "daily-digest",
+                     *             "bounceType": null,
+                     *             "bounceReason": null,
+                     *             "purchaseAmount": null,
+                     *             "purchaseCurrency": null,
+                     *             "purchaseSource": null,
+                     *             "purchaseProductName": null,
+                     *             "isPromotion": false,
+                     *             "ipAddress": "203.0.113.42"
+                     *           },
+                     *           {
+                     *             "type": "delivery",
+                     *             "occurredAt": "2026-08-14T11:00:04+00:00",
+                     *             "campaignId": "9f1c0925-3f0e-59b5-b26a-62e952f17f57",
+                     *             "letterTitle": "The Thursday Briefing",
+                     *             "linkUrl": null,
+                     *             "channelName": "Daily Digest",
+                     *             "channel": "daily-digest",
+                     *             "bounceType": null,
+                     *             "bounceReason": null,
+                     *             "purchaseAmount": null,
+                     *             "purchaseCurrency": null,
+                     *             "purchaseSource": null,
+                     *             "purchaseProductName": null,
+                     *             "isPromotion": false,
+                     *             "ipAddress": null
+                     *           },
+                     *           {
+                     *             "type": "bounce",
+                     *             "occurredAt": "2026-08-07T11:00:11+00:00",
+                     *             "campaignId": "5d7ca091-9ee8-ca65-3737-c3a7be269f95",
+                     *             "letterTitle": "The Thursday Briefing",
+                     *             "linkUrl": null,
+                     *             "channelName": "Daily Digest",
+                     *             "channel": "daily-digest",
+                     *             "bounceType": "soft",
+                     *             "bounceReason": "Mailbox full",
+                     *             "purchaseAmount": null,
+                     *             "purchaseCurrency": null,
+                     *             "purchaseSource": null,
+                     *             "purchaseProductName": null,
+                     *             "isPromotion": false,
+                     *             "ipAddress": null
+                     *           }
+                     *         ],
+                     *         "page": 1,
+                     *         "limit": 50
+                     *       },
+                     *       "message": "Activity retrieved.",
+                     *       "total": 218
+                     *     }
+                     */
                     "application/json": {
-                        /** @description Full field list under `GET /api/v3/contacts/{email}/activity`. */
-                        items?: Record<string, never>;
+                        items?: {
+                            entries?: {
+                                /** @description The event type: `delivery`, `open`, `click`, `bounce`, or `purchase`. */
+                                type?: string;
+                                /** @description When the event happened, ISO 8601 in UTC. */
+                                occurredAt?: string;
+                                /** @description Identifier of the newsletter send the event belongs to. A 10-character alphanumeric string, such as `ruf4e0ifs9`. */
+                                campaignId?: string;
+                                /** @description Title of the newsletter that produced the event. */
+                                letterTitle?: string;
+                                /** @description For `click` events, the URL that was clicked. Null otherwise. */
+                                linkUrl?: string;
+                                /** @description Display name of the newsletter's channel. Null for company-level sends, which are not tied to a single channel. */
+                                channelName?: string;
+                                /** @description Slug of the newsletter's channel. Null for company-level sends. */
+                                channel?: string;
+                                /** @description For `bounce` events, the bounce classification (for example `hard`, `soft`, `admin`, `block`). Null otherwise. */
+                                bounceType?: string | null;
+                                /** @description For `bounce` events, the human-readable reason, with internal ESP details removed. Null otherwise. */
+                                bounceReason?: string | null;
+                                /** @description For `purchase` events, the amount. Null otherwise. */
+                                purchaseAmount?: string | null;
+                                /** @description For `purchase` events, the ISO currency code. Null otherwise. */
+                                purchaseCurrency?: string | null;
+                                /** @description For `purchase` events, where the purchase was recorded. Null otherwise. */
+                                purchaseSource?: string | null;
+                                /** @description For `purchase` events, the product purchased. Null otherwise. */
+                                purchaseProductName?: string | null;
+                                /** @description True when the event is attributed to a promotion rather than editorial content. */
+                                isPromotion?: boolean;
+                                ipAddress?: string;
+                            }[];
+                            page?: number;
+                            limit?: number;
+                        };
                         message?: string;
                         total?: number;
                     };
