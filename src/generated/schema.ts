@@ -596,7 +596,7 @@ export interface paths {
         };
         /**
          * Get a contact's activity
-         * @description Returns one page of a contact's engagement events across your company's newsletters — deliveries, opens, clicks, bounces, and purchases — newest first by default. Each entry names the newsletter the event happened on and, for clicks, the URL that was clicked.
+         * @description Returns one page of a contact's activity across your company's newsletters — deliveries, opens, clicks, bounces, purchases, text-message events, and changes to their newsletter subscriptions — newest first by default. Each entry names the newsletter the event happened on and, for clicks, the URL that was clicked.
          *
          *     Use this when you want the event-by-event history. For the rolled-up counters and rates, use **Get a contact's engagement breakdown**. For just the single most recent event timestamp, use **Get a contact's last activity**.
          *
@@ -1757,7 +1757,9 @@ export interface paths {
          *
          *     **Unsubscribe:** This endpoint never inserts an unsubscribe link into your HTML — include a working one yourself.
          *
-         *     **Requirements:** The channel must be on Letterhead's own sending infrastructure — if it's connected to a third-party ESP, the request is rejected with a `400` (use `createADraft` instead, then test, schedule, or send the draft from Letterhead). Your HTML is also validated before sending: `<iframe>`, `<form>`, `<input>`, `<embed>`, `<object>`, `<applet>`, `<frame>`, and `<frameset>` tags are rejected, along with `onclick`/`onload` attributes and any `{{ }}` merge tag Letterhead doesn't recognize. Markup that can't be parsed is also rejected — a common cause is a literal `&` that should be `&amp;`, including inside link query strings. A request that fails any of these checks returns `400` with a `message` describing what to fix.
+         *     **Requirements:** The channel must be on Letterhead's own sending infrastructure — if it's connected to a third-party ESP, the request is rejected with a `400` (use `createADraft` instead, then test, schedule, or send the draft from Letterhead). Your HTML is also validated before sending. It must be a whole email document, with `<html>`, `<head>` and `<body>` tags around your content; a fragment with no `<body>` tag is rejected, because opens can't be tracked reliably without one. `<iframe>`, `<form>`, `<input>`, `<embed>`, `<object>`, `<applet>`, `<frame>`, and `<frameset>` tags are rejected, along with anything that can run code (`<script>` tags, any `on…` event handler attribute, and `javascript:` links that run something; a do-nothing placeholder such as `javascript:void(0)` is removed rather than rejected) and any `{{ }}` merge tag Letterhead doesn't recognize. Markup that can't be parsed is also rejected — a common cause is a literal `&` that should be `&amp;`, including inside link query strings. A request that fails any of these checks returns `400` with a `message` describing what to fix.
+         *
+         *     Two more checks return `403`: a channel with an active approval rule refuses this endpoint (create the letter as a draft with `createADraft`, get it approved, then schedule it), and a self-serve company whose creator hasn't confirmed their email address can't send until they do.
          */
         post: operations["sendALetter"];
         delete?: never;
@@ -1830,7 +1832,9 @@ export interface paths {
          *
          *     Use it to pull opens, clicks, bounces, and unsubscribes for many letters at once instead of fetching them one at a time. Results are sorted by creation date; use `direction` to choose newest-first (`desc`, the default) or oldest-first (`asc`).
          *
-         *     **Filtering.** Pass `channels` (an array of channel slugs) to restrict results to specific channels, and `createdAtAfter` / `createdAtBefore` (`YYYY-MM-DD`) to restrict them to a creation-date window. To restrict results to letters carrying newsletter tags, pass the tags' `uniqueId` values in `filters.tags` — note that this one sits inside a `filters` object, unlike the other filters. With no filters, letters from every channel your company owns are returned.
+         *     **Filtering.** Pass `channels` (an array of channel slugs) to restrict results to specific channels, and `createdAtAfter` / `createdAtBefore` (`YYYY-MM-DD`) to restrict them to a creation-date window. To restrict results to letters carrying newsletter tags, pass the tags' `uniqueId` values in `filters.tags` — note that this one sits inside a `filters` object, unlike the other filters. With no channel or tag filter, letters from every channel your company owns are returned, within the date range below.
+         *
+         *     **The date range defaults to the last twelve months.** When you send no `createdAtAfter`, the results start twelve months before the `createdAtBefore` you sent, or twelve months before today if you sent neither — so `createdAtBefore` on its own means the twelve months up to that date rather than everything up to it. Both `items` and `total` count only that range. Send `createdAtAfter` to reach further back. A letter with no publication date falls in no range and is not returned.
          *
          *     **Response.** `items` holds the array of letters and `total` is the count of letters matching your filters. Each row includes fields such as `uniqueId`, `title`, `channel`, `organization`, `publicationDate`, `delivered`, `opens`, `opensUnique`, `clicks`, `clicksUnique`, `bounced`, and `unsubscribed`, plus derived rates such as `projectedOpenRate`.
          */
@@ -6828,7 +6832,7 @@ export interface operations {
     getAContactActivity: {
         parameters: {
             query?: {
-                /** @description Repeatable. Return only these event types. One or more of `delivery`, `open`, `click`, `bounce`, `purchase`. Omit to return all five. */
+                /** @description Repeatable. Return only these event types. One or more of `delivery`, `open`, `click`, `bounce`, `purchase`, `notification_delivery`, `notification_failure`, `notification_click`, `notification_opt_out`, `subscription_change` (a newsletter subscription moved to a new status), and `subscription_removed` (a newsletter subscription was removed). Omit to return all of them. */
                 "eventType[]"?: string[];
                 /** @description Free-text filter across the event's newsletter title and link URL. Max 255 characters. */
                 search?: string;
@@ -6939,7 +6943,7 @@ export interface operations {
                     "application/json": {
                         items?: {
                             entries?: {
-                                /** @description The event type: `delivery`, `open`, `click`, `bounce`, or `purchase`. */
+                                /** @description The event type: `delivery`, `open`, `click`, `bounce`, `purchase`, `notification_delivery`, `notification_failure`, `notification_click`, `notification_opt_out`, `subscription_change`, or `subscription_removed`. */
                                 type?: string;
                                 /** @description When the event happened, ISO 8601 in UTC. */
                                 occurredAt?: string;
@@ -6968,6 +6972,8 @@ export interface operations {
                                 /** @description True when the event is attributed to a promotion rather than editorial content. */
                                 isPromotion?: boolean;
                                 ipAddress?: string;
+                                /** @description For `subscription_change` events, the status the newsletter subscription moved to, as the subscription endpoints number it (for example `1` Subscribed, `2` Unsubscribed, `3` Cleaned). The newsletter is named in `channelName` and `channel`. Null for every other event type, `subscription_removed` included. */
+                                subscriptionStatus?: number | null;
                             }[];
                             page?: number;
                             limit?: number;
@@ -7732,7 +7738,7 @@ export interface operations {
     getAContactActivityByKey: {
         parameters: {
             query?: {
-                /** @description Repeatable. Return only these event types. One or more of `delivery`, `open`, `click`, `bounce`, `purchase`. Omit to return all five. */
+                /** @description Repeatable. Return only these event types. One or more of `delivery`, `open`, `click`, `bounce`, `purchase`, `notification_delivery`, `notification_failure`, `notification_click`, `notification_opt_out`, `subscription_change` (a newsletter subscription moved to a new status), and `subscription_removed` (a newsletter subscription was removed). Omit to return all of them. */
                 "eventType[]"?: string[];
                 /** @description Free-text filter across the event's newsletter title and link URL. Max 255 characters. */
                 search?: string;
@@ -7754,15 +7760,130 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 200 OK. Same shape as `GET /api/v3/contacts/{email}/activity`. */
+            /** @description 200 OK */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "items": {
+                     *         "entries": [
+                     *           {
+                     *             "type": "click",
+                     *             "occurredAt": "2026-08-14T14:22:07+00:00",
+                     *             "campaignId": "9f1c0925-3f0e-59b5-b26a-62e952f17f57",
+                     *             "letterTitle": "The Thursday Briefing",
+                     *             "linkUrl": "https://example.com/city-council-votes-on-transit-plan",
+                     *             "channelName": "Daily Digest",
+                     *             "channel": "daily-digest",
+                     *             "bounceType": null,
+                     *             "bounceReason": null,
+                     *             "purchaseAmount": null,
+                     *             "purchaseCurrency": null,
+                     *             "purchaseSource": null,
+                     *             "purchaseProductName": null,
+                     *             "isPromotion": false,
+                     *             "ipAddress": "203.0.113.42"
+                     *           },
+                     *           {
+                     *             "type": "open",
+                     *             "occurredAt": "2026-08-14T14:21:35+00:00",
+                     *             "campaignId": "9f1c0925-3f0e-59b5-b26a-62e952f17f57",
+                     *             "letterTitle": "The Thursday Briefing",
+                     *             "linkUrl": null,
+                     *             "channelName": "Daily Digest",
+                     *             "channel": "daily-digest",
+                     *             "bounceType": null,
+                     *             "bounceReason": null,
+                     *             "purchaseAmount": null,
+                     *             "purchaseCurrency": null,
+                     *             "purchaseSource": null,
+                     *             "purchaseProductName": null,
+                     *             "isPromotion": false,
+                     *             "ipAddress": "203.0.113.42"
+                     *           },
+                     *           {
+                     *             "type": "delivery",
+                     *             "occurredAt": "2026-08-14T11:00:04+00:00",
+                     *             "campaignId": "9f1c0925-3f0e-59b5-b26a-62e952f17f57",
+                     *             "letterTitle": "The Thursday Briefing",
+                     *             "linkUrl": null,
+                     *             "channelName": "Daily Digest",
+                     *             "channel": "daily-digest",
+                     *             "bounceType": null,
+                     *             "bounceReason": null,
+                     *             "purchaseAmount": null,
+                     *             "purchaseCurrency": null,
+                     *             "purchaseSource": null,
+                     *             "purchaseProductName": null,
+                     *             "isPromotion": false,
+                     *             "ipAddress": null
+                     *           },
+                     *           {
+                     *             "type": "bounce",
+                     *             "occurredAt": "2026-08-07T11:00:11+00:00",
+                     *             "campaignId": "5d7ca091-9ee8-ca65-3737-c3a7be269f95",
+                     *             "letterTitle": "The Thursday Briefing",
+                     *             "linkUrl": null,
+                     *             "channelName": "Daily Digest",
+                     *             "channel": "daily-digest",
+                     *             "bounceType": "soft",
+                     *             "bounceReason": "Mailbox full",
+                     *             "purchaseAmount": null,
+                     *             "purchaseCurrency": null,
+                     *             "purchaseSource": null,
+                     *             "purchaseProductName": null,
+                     *             "isPromotion": false,
+                     *             "ipAddress": null
+                     *           }
+                     *         ],
+                     *         "page": 1,
+                     *         "limit": 50
+                     *       },
+                     *       "message": "Activity retrieved.",
+                     *       "total": 218
+                     *     }
+                     */
                     "application/json": {
-                        /** @description Full field list under `GET /api/v3/contacts/{email}/activity`. */
-                        items?: Record<string, never>;
+                        items?: {
+                            entries?: {
+                                /** @description The event type: `delivery`, `open`, `click`, `bounce`, `purchase`, `notification_delivery`, `notification_failure`, `notification_click`, `notification_opt_out`, `subscription_change`, or `subscription_removed`. */
+                                type?: string;
+                                /** @description When the event happened, ISO 8601 in UTC. */
+                                occurredAt?: string;
+                                /** @description Identifier of the newsletter send the event belongs to. A 10-character alphanumeric string, such as `ruf4e0ifs9`. */
+                                campaignId?: string;
+                                /** @description Title of the newsletter that produced the event. */
+                                letterTitle?: string;
+                                /** @description For `click` events, the URL that was clicked. Null otherwise. */
+                                linkUrl?: string;
+                                /** @description Display name of the newsletter's channel. Null for company-level sends, which are not tied to a single channel. */
+                                channelName?: string;
+                                /** @description Slug of the newsletter's channel. Null for company-level sends. */
+                                channel?: string;
+                                /** @description For `bounce` events, the bounce classification (for example `hard`, `soft`, `admin`, `block`). Null otherwise. */
+                                bounceType?: string | null;
+                                /** @description For `bounce` events, the human-readable reason, with internal ESP details removed. Null otherwise. */
+                                bounceReason?: string | null;
+                                /** @description For `purchase` events, the amount. Null otherwise. */
+                                purchaseAmount?: string | null;
+                                /** @description For `purchase` events, the ISO currency code. Null otherwise. */
+                                purchaseCurrency?: string | null;
+                                /** @description For `purchase` events, where the purchase was recorded. Null otherwise. */
+                                purchaseSource?: string | null;
+                                /** @description For `purchase` events, the product purchased. Null otherwise. */
+                                purchaseProductName?: string | null;
+                                /** @description True when the event is attributed to a promotion rather than editorial content. */
+                                isPromotion?: boolean;
+                                ipAddress?: string;
+                                /** @description For `subscription_change` events, the status the newsletter subscription moved to, as the subscription endpoints number it (for example `1` Subscribed, `2` Unsubscribed, `3` Cleaned). The newsletter is named in `channelName` and `channel`. Null for every other event type, `subscription_removed` included. */
+                                subscriptionStatus?: number | null;
+                            }[];
+                            page?: number;
+                            limit?: number;
+                        };
                         message?: string;
                         total?: number;
                     };
@@ -10443,7 +10564,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description 400 Validation Error — returned when the request body fails validation, when the submitted HTML is rejected (a disallowed tag or attribute, an unrecognized merge tag, or markup that can't be parsed), or when the channel isn't on Letterhead's own sending infrastructure. `data` carries the individual validation error strings when there are any. */
+            /** @description 400 Validation Error — returned when the request body fails validation, when the submitted HTML is rejected (a fragment rather than a whole document with a `<body>` tag, a disallowed tag or attribute, a script or a `javascript:` link that runs something, an unrecognized merge tag, or markup that can't be parsed), or when the channel isn't on Letterhead's own sending infrastructure. `data` carries the individual validation error strings when there are any. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -10670,13 +10791,13 @@ export interface operations {
                     direction?: "asc" | "desc";
                     /**
                      * Format: date
-                     * @description Only include letters created on or after this date (`YYYY-MM-DD`).
+                     * @description Only include letters created on or after this date (`YYYY-MM-DD`). Omit it and the range starts twelve months before `createdAtBefore`, or twelve months before today when you send neither.
                      * @example 2026-01-01
                      */
                     createdAtAfter?: string;
                     /**
                      * Format: date
-                     * @description Only include letters created on or before this date (`YYYY-MM-DD`).
+                     * @description Only include letters created on or before this date (`YYYY-MM-DD`). On its own it means the twelve months up to this date, not everything up to it.
                      * @example 2026-03-31
                      */
                     createdAtBefore?: string;
